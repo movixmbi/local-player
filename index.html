@@ -664,6 +664,18 @@
                   font-size 260ms ease;
     }
 
+    /* 展开歌单时歌曲逐个翻进来 —— 和主列表切歌单同一套视觉。
+       压扁态显式写 transition: none，否则会和行自身那 280ms 的 transform 过渡打架。 */
+    .pk-song.pk-flip-hidden {
+      transform: scaleY(0);
+      opacity: 0;
+      transition: none;
+    }
+    .pk-song.pk-flip-in {
+      transition: transform 66ms cubic-bezier(.2, .9, .3, 1),
+                  opacity 66ms ease;
+    }
+
     .pk-song:hover { background: var(--hover); }
 
     /* 单击某首歌：纵向加高约 20%、字号略大，纯粹为了醒目 */
@@ -3075,6 +3087,32 @@
       }
       g.classList.add('open')
       pickerExpanded.add(id)
+      flipPickerSongs(g)
+    }
+
+    /* 展开后让歌曲逐行翻进来。
+       只做前 24 行：卡片里一个歌单可能有几百首，全做既慢也看不出来。 */
+    const PK_FLIP_MAX = 24
+    const PK_FLIP_STAGGER = 22
+
+    function flipPickerSongs (g) {
+      const rows = [...g.querySelectorAll('.pk-song')].slice(0, PK_FLIP_MAX)
+      if (!rows.length) return
+      rows.forEach(r => r.classList.add('pk-flip-hidden'))
+      void g.offsetHeight
+      requestAnimationFrame(() => {
+        rows.forEach((r, i) => {
+          r.classList.remove('pk-flip-hidden')
+          r.style.transitionDelay = `${i * PK_FLIP_STAGGER}ms`
+          r.classList.add('pk-flip-in')
+        })
+        setTimeout(() => {
+          rows.forEach(r => {
+            r.classList.remove('pk-flip-in')
+            r.style.transitionDelay = ''
+          })
+        }, 66 + PK_FLIP_STAGGER * rows.length + 80)
+      })
     }
 
     function openPicker () {
