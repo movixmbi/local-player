@@ -13,6 +13,9 @@
       --panel: #fbf5e9;
       --panel-warm: #f6e7cc;
       --panel-solid: #fefaf3;
+      /* 右侧「添加歌曲」卡片用的底色：比主区略暖，和表头同色。
+         纯白的 panel-solid 浮在暖色主区上会发冷，和整个主题不是一套。 */
+      --panel-card: #f8eeda;
       --line: rgba(94, 63, 20, 0.14);
       --text: #2b2116;
       --muted: #6e5b41;
@@ -387,7 +390,10 @@
       border-radius: 9px;
       cursor: default;
       position: relative;
-      transition: all 150ms ease;
+      /* 只过渡会变的几何属性。用 all 会把文字颜色也拖成 280ms，切换歌单时观感发糊。
+         280ms 的曲线和卡片里「单击歌曲加高」用的是同一条，手感才对得上。 */
+      transition: padding 280ms cubic-bezier(.4, .1, .2, 1),
+                  background 160ms ease;
       margin-bottom: 2px;
     }
 
@@ -408,6 +414,17 @@
       white-space: nowrap;
       color: var(--text);
     }
+
+    /* 收录首数：平时不可见，悬停歌单才浮出来，避免常驻的数字把左栏弄乱 */
+    .pl-count {
+      flex: none;
+      font-size: 11px;
+      color: var(--dim);
+      opacity: 0;
+      transition: opacity 160ms ease;
+      font-variant-numeric: tabular-nums;
+    }
+    .pl-item:hover .pl-count { opacity: 1; }
 
     .pl-more {
       width: 22px; height: 22px;
@@ -533,7 +550,7 @@
       height: 100%;
       display: flex;
       flex-direction: column;
-      background: var(--panel-solid);
+      background: var(--panel-card);
       border-left: 1px solid var(--line);
       box-shadow: -14px 0 34px rgba(0, 0, 0, .06);
     }
@@ -584,7 +601,8 @@
       display: flex;
       align-items: center;
       gap: 9px;
-      padding: 9px 10px;
+      /* 左内边距 20 + 箭头 11 + 间距 9 = 40，和 .pk-song 的文字起点（8 + 22 + 10）对齐 */
+      padding: 9px 10px 9px 20px;
       border-radius: 9px;
       cursor: pointer;
       font-size: 13px;
@@ -887,7 +905,7 @@
       border-radius: 10px;
       cursor: default;
       transition: background 140ms ease,
-                  padding 190ms cubic-bezier(.4, .1, .2, 1),
+                  padding 280ms cubic-bezier(.4, .1, .2, 1),
                   grid-template-columns 320ms cubic-bezier(.4, .1, .2, 1),
                   gap 320ms cubic-bezier(.4, .1, .2, 1);
       animation: fadein 320ms ease both;
@@ -1198,6 +1216,7 @@
     /* 正在播放的那首：上下各多 3px，比周围高一点，一眼能挑出来 */
     .queue-item.playing {
       color: var(--accent);
+      background: var(--highlight);
       padding-top: 10px;
       padding-bottom: 10px;
     }
@@ -1344,6 +1363,20 @@
     .mode-menu { bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); }
     .mode-menu.show { display: block; animation: popCenter 150ms ease both; }
     .more-menu.show { display: block; animation: pop 150ms ease both; }
+
+    /* 模式菜单项：线条图标 + 文字。图标比按钮里的小一号（按钮 19px，这里 15px） */
+    .mode-menu .menu-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    /* 图标直接作为菜单项的 flex 子元素，不再包一层 span：
+       内联 SVG 包在 flex item 里时，min-width:auto 会按 viewBox 算出比设定值大的下限，
+       把 width:15px 顶开（实测占 36px，右侧多出一条空隙）。
+       svg 自己当 flex item 并显式 min-width:0 就没有这个问题。 */
+    .mode-menu .menu-item > svg {
+      width: 15px; height: 15px; min-width: 0; flex: none; display: block;
+    }
 
     .menu-item {
       padding: 8px 12px;
@@ -1628,9 +1661,9 @@
       <div class="mode-wrap">
         <button id="modeBtn" class="skip" title="播放模式">🔁</button>
         <div class="mode-menu" id="modeMenu">
-          <div class="menu-item" data-mode="list">🔁　列表循环</div>
-          <div class="menu-item" data-mode="single">🔂　单曲循环</div>
-          <div class="menu-item" data-mode="shuffle">🔀　随机播放</div>
+          <div class="menu-item" data-mode="list"></div>
+          <div class="menu-item" data-mode="single"></div>
+          <div class="menu-item" data-mode="shuffle"></div>
         </div>
       </div>
       <span id="cur">0:00</span>
@@ -2005,10 +2038,13 @@
       playlistList.innerHTML = playlists.map(pl => {
         const active = pl.id === currentPlaylistId
         const playing = pl.id === playingPlaylistId
+        // 用 songsOf 的结果数，曲库是扫描出来的全集，普通歌单是里面还找得到的那些
+        const count = songsOf(pl).length
         return `
           <div class="pl-item${active ? ' active' : ''}" data-id="${pl.id}" draggable="${pl.isDefault ? 'false' : 'true'}">
             ${playing && currentPath ? BARS : ''}
             <span class="pl-name">${escapeHtml(pl.name)}</span>
+            <span class="pl-count">${count}</span>
             <button class="pl-more" data-id="${pl.id}" title="更多">⋯</button>
           </div>
         `
@@ -3398,6 +3434,7 @@
       }
       queueList.innerHTML = list.map(it => `
         <div class="queue-item${it.path === currentPath ? ' playing' : ''}" data-path="${escapeHtml(it.path)}">
+          ${it.path === currentPath ? BARS : ''}
           <span class="qi-name">${escapeHtml(it.name)}</span>
           <span class="qi-artist">${escapeHtml(it.artist || '')}</span>
         </div>`).join('')
@@ -3458,6 +3495,18 @@
         el.classList.toggle('active', el.dataset.mode === playMode)
       })
     }
+
+    /* 菜单项改用和按钮同一套线条图标。
+       原来这三个写的是 emoji（🔁🔂🔀），Windows 上渲染成彩色方块，
+       和整体的墨绿线条风格不是一套。文字也一并在这里填。 */
+    function buildModeMenu () {
+      modeMenu.querySelectorAll('.menu-item').forEach(el => {
+        const meta = MODE_META[el.dataset.mode]
+        if (!meta) return
+        el.innerHTML = `${meta.icon}<span>${meta.title}</span>`
+      })
+    }
+    buildModeMenu()
 
     audio.onplay = () => { playBtn.classList.add('playing'); hpWrap.classList.add('playing'); waveLive.classList.add('playing') }
     audio.onpause = () => { playBtn.classList.remove('playing'); hpWrap.classList.remove('playing'); waveLive.classList.remove('playing') }
