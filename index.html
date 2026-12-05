@@ -1203,10 +1203,41 @@
       padding: 8px;
       display: none;
       z-index: 80;
+      overflow: hidden;
       box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
     }
 
-    .queue-menu.show { display: block; animation: pop 150ms ease both; }
+    /* 出现动效：先在按钮上方亮一个点，向右拉成横线，再由线向上展开成面板。
+       三段共用一条 380ms 的时间轴：0–8% 点，8–35% 线，35–100% 展开。 */
+    .queue-menu.show {
+      display: block;
+      animation: queueOpen 380ms cubic-bezier(.4, .1, .2, 1) both;
+    }
+
+    .queue-menu.show::before {
+      content: "";
+      position: absolute;
+      bottom: -7px;
+      right: 14px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--accent);
+      transform-origin: right center;
+      animation: queueSpark 380ms ease both;
+    }
+
+    @keyframes queueSpark {
+      0%   { width: 3px; opacity: 0; }
+      8%   { width: 3px; opacity: 1; }
+      35%  { width: 292px; opacity: 1; }
+      70%  { width: 292px; opacity: 0; }
+      100% { width: 292px; opacity: 0; }
+    }
+
+    @keyframes queueOpen {
+      0%, 35% { max-height: 0; opacity: 0; }
+      100%    { max-height: 420px; opacity: 1; }
+    }
 
     .queue-head {
       display: flex;
