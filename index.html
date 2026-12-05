@@ -960,6 +960,13 @@
     .row:hover { background: var(--hover); }
     .row.selected { background: rgba(94, 63, 20, 0.06); }
 
+    /* 淡亮 5 秒后自动消失：第 4 秒起渐隐，第 5 秒归零。
+       过渡时长单独写 1000ms —— 行本身的 background 过渡是 140ms，太快，看不出「慢慢变淡」。 */
+    .row.selected.fading {
+      background: transparent;
+      transition: background 1000ms linear;
+    }
+
     /* 刚加入本歌单的歌：比周围稍亮一点，点任意处即消失 */
     .row.fresh:not(.playing) { background: rgba(255, 254, 249, 0.92); }
 
@@ -1811,6 +1818,8 @@
     let playingPlaylistId = 'library'
     let currentPath = null
     let selectedPath = null
+    let selectedFadeTimer = null
+    let selectedClearTimer = null
     let playMode = 'list'
     let dragSrcId = null
     let menuTargetId = null
@@ -1927,7 +1936,12 @@
       requestAnimationFrame(frame)
     }
 
-    /* 曲库里跳到下一个「未分组」的歌；到末尾就回到第一首 */
+    /* 曲库表头「定位到未分组」：
+       优先落在正在播放的那首上（若它未分组），再点一次才去第一首未分组的。
+       用 lastUngroupedJump 单独记「上次跳到哪首」，不复用 selectedPath ——
+       那个会因为淡亮 5 秒过期被清空，状态会莫名回退。 */
+    let lastUngroupedJump = null
+
     function locateNextUngrouped () {
       if (currentPlaylistId !== 'library') {
         currentPlaylistId = 'library'
@@ -1939,12 +1953,13 @@
       songs.forEach((it, i) => { if (set.has(it.path)) hits.push(i) })
       if (!hits.length) return
 
-      const anchor = selectedPath || currentPath
-      const anchorIdx = songs.findIndex(it => it.path === anchor)
-      const next = hits.find(i => i > anchorIdx)
-      const idx = next !== undefined ? next : hits[0]
+      const playingIsUngrouped = currentPath && set.has(currentPath)
+      const alreadyOnPlaying = lastUngroupedJump === currentPath
+      const targetPath = (playingIsUngrouped && !alreadyOnPlaying) ? currentPath : songs[hits[0]].path
 
-      setSelected(songs[idx].path)
+      lastUngroupedJump = targetPath
+      const idx = songs.findIndex(it => it.path === targetPath)
+      setSelected(targetPath)
       const row = listEl.querySelectorAll('.row')[idx]
       if (row) smoothScrollToCenter(row)
     }
@@ -2275,13 +2290,30 @@
       })
     }
 
+    /* 点一下某行：淡亮，同一时刻只有一行。右键也走这里。
+       5 秒后自动消失，第 4 秒就开始渐隐 —— 所以 4 秒、5 秒各挂一个定时器。
+       每次重新选中都先清掉旧定时器，避免「先点 A 再点 B，A 的定时器把 B 灭掉」。 */
     function setSelected (path) {
       selectedPath = path
+      clearTimeout(selectedFadeTimer)
+      clearTimeout(selectedClearTimer)
+
       const songs = currentSongs()
       listEl.querySelectorAll('.row').forEach((row, i) => {
         const it = songs[i]
-        if (it) row.classList.toggle('selected', it.path === path)
+        if (!it) return
+        row.classList.toggle('selected', it.path === path)
+        row.classList.remove('fading')
       })
+
+      if (!path) return
+      selectedFadeTimer = setTimeout(() => {
+        listEl.querySelectorAll('.row.selected').forEach(r => r.classList.add('fading'))
+      }, 4000)
+      selectedClearTimer = setTimeout(() => {
+        listEl.querySelectorAll('.row').forEach(r => r.classList.remove('selected', 'fading'))
+        if (selectedPath === path) selectedPath = null
+      }, 5000)
     }
 
     /* ---------- 搜索 ---------- */
@@ -2487,7 +2519,7 @@
       if (fromPlaylistId) playingPlaylistId = fromPlaylistId
       // 自己挑歌 = 重新洗一轮随机顺序；next/prev 内部推进时（keepQueue=true）不动它
       if (!keepQueue && playMode === 'shuffle') {
-        rebuildShuffleSeq(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
+        rebuildShuffleSeqKeepHistory(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
       }
       loopOnePath = loopOne ? item.path : null
       const prev = currentPath
@@ -2537,6 +2569,25 @@
       }
       shuffleSeq = current ? [current, ...pool] : pool
       shufflePos = current ? 0 : -1
+    }
+
+    /* 手动挑歌时重建随机序列，但把刚听过的几首留在前面。
+       不这么做的话 shufflePos 会被重置到 0，prev() 就成死键。
+       最多留 5 首：留太多会让播放列表很长一段都被旧顺序占着。 */
+    const SHUFFLE_KEEP_HISTORY = 5
+
+    function rebuildShuffleSeqKeepHistory (paths, current) {
+      const heard = shuffleSeq.slice(0, shufflePos + 1).filter(p => p !== current)
+      const keep = heard.slice(-SHUFFLE_KEEP_HISTORY)
+      const pool = paths.filter(p => p !== current && !keep.includes(p))
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        const t = pool[i]
+        pool[i] = pool[j]
+        pool[j] = t
+      }
+      shuffleSeq = [...keep, current, ...pool]
+      shufflePos = keep.length
     }
 
     /* 序列失效（歌单换了、当前歌不在了、长度对不上）就重建 */
@@ -3345,6 +3396,8 @@
       if (batchStage) return
       const item = currentSongs()[Number(row.dataset.index)]
       if (!item) return
+      // 右键也淡亮：和左键同一套「同一时刻只有一行」的语义
+      setSelected(item.path)
       setActsOpen(openActsPath === item.path ? null : item.path)
     })
 
