@@ -973,6 +973,17 @@
       to   { transform: scaleY(1); opacity: 1; }
     }
 
+    /* 翻出用的浮层：把旧行克隆成 fixed 定位的替身放上来继续压扁，
+       原列表就能立刻换内容开始翻入 —— 两段动画真正重叠，中间没有「全空」的一瞬。 */
+    .flip-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 200;
+    }
+    /* 替身不需要入场动画，位置和背景由 JS 按原行设成内联 */
+    .flip-overlay .row { animation: none !important; }
+
     /* 搜索定位：那一行柔着亮两下。
        用户明确要的是「淡亮」，不是「高亮」——所以用接近白色的一层浅浅浮起来，
        而不是 .selected 那种灰底，也不是蓝底。
@@ -2910,21 +2921,40 @@
     async function flipSwitchPlaylist (id, opts) {
       if (listFlipping || id === currentPlaylistId) return
       listFlipping = true
+      const overlay = document.createElement('div')
+      overlay.className = 'flip-overlay'
+      document.body.appendChild(overlay)
       try {
-        // 1. 翻出：从上往下逐行压扁
+        /* 1. 把可见行克隆到浮层，作为「翻出」的替身。
+           原列表因此可以立刻换内容、开始翻入 —— 翻出与翻入并行，不再等压扁完再展开。 */
         const outRows = flipTargetRows()
-        outRows.forEach((r, i) => {
-          r.style.transitionDelay = `${i * FLIP_STAGGER}ms`
-          r.classList.add('flip-out')
+        const clones = outRows.map((r, i) => {
+          const rect = r.getBoundingClientRect()
+          const c = r.cloneNode(true)
+          c.classList.remove('flip-out', 'flip-hidden', 'flip-in')
+          c.style.cssText = [
+            'position:fixed',
+            `left:${rect.left}px`,
+            `top:${rect.top}px`,
+            `width:${rect.width}px`,
+            `height:${rect.height}px`,
+            'margin:0',
+            'pointer-events:none',
+            `background:${getComputedStyle(r).backgroundColor}`,
+            'content-visibility:visible'
+          ].join(';')
+          c.style.transitionDelay = `${i * FLIP_STAGGER}ms`
+          overlay.appendChild(c)
+          return c
         })
-        await new Promise(r => setTimeout(r, flipTotalMs(outRows.length, FLIP_OUT_MS)))
 
-        // 2. 换内容。视口外的四百多行由 content-visibility: auto 挡掉
+        // 2. 替身开始压扁（不等待）
+        clones.forEach(c => c.classList.add('flip-out'))
+
+        // 3. 立刻换内容并开始翻入，和压扁重叠
         currentPlaylistId = id
-        // 只重绘主列表，左栏保持原节点 —— 这样选中项的高度变化才有过渡可演
         renderMain()
 
-        // 2.5 先把滚动位置对准目标歌，翻入的起点就是它
         if (opts && opts.focusPath) {
           const idx = currentSongs().findIndex(it => it.path === opts.focusPath)
           const scroller = document.querySelector('.list-scroll')
@@ -2933,20 +2963,21 @@
           }
         }
 
-        // 3. 新内容直接挂 animation：delay 期间靠 backwards 保持压扁，到点自己展开。
-        //    省掉了「先摆压扁态 → 强制布局 → 等一帧」那段全空时间。
         const inRows = flipTargetRows()
-        if (inRows.length) {
-          inRows.forEach((r, i) => {
-            r.style.animationDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
-            r.classList.add('flip-in')
-          })
-          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS) + 20))
-          inRows.forEach(r => {
-            r.classList.remove('flip-in')
-            r.style.animationDelay = ''
-          })
-        }
+        inRows.forEach((r, i) => {
+          r.style.animationDelay = `${20 + (inRows.length - 1 - i) * FLIP_STAGGER}ms`
+          r.classList.add('flip-in')
+        })
+
+        // 4. 等两段里较长的那段跑完
+        const outTotal = flipTotalMs(outRows.length, FLIP_OUT_MS)
+        const inTotal = 20 + flipTotalMs(inRows.length, FLIP_IN_MS)
+        await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
+
+        inRows.forEach(r => {
+          r.classList.remove('flip-in')
+          r.style.animationDelay = ''
+        })
 
         // 5. 翻完之后淡亮目标那一行
         if (opts && opts.focusPath) {
@@ -2954,13 +2985,8 @@
           const row = idx >= 0 ? listEl.querySelectorAll('.row')[idx] : null
           if (row) flashRow(row)
         }
-
-        // 旧 DOM 可能已经被 renderAll 换掉了，这里只是兜底
-        outRows.forEach(r => {
-          r.classList.remove('flip-out')
-          r.style.transitionDelay = ''
-        })
       } finally {
+        overlay.remove()
         listFlipping = false
       }
     }
@@ -2969,7 +2995,7 @@
        用途：定位到正在播放、回到顶部、定位到未分组、播放跟随、播放列表定位。
        翻出从上往下压扁，翻入从下往上展开 —— 和切歌单保持一致。 */
     async function flipScrollTo ({ top = null, focusPath = null, align = 'center' } = {}) {
-      if (listFlipping) { console.log('[flip] blocked by lock'); return }
+      if (listFlipping) return
       const scroller = document.querySelector('.list-scroll')
       if (!scroller) return
 
