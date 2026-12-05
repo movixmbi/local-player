@@ -693,10 +693,7 @@
       opacity: 0;
       transition: none;
     }
-    .pk-song.pk-flip-in {
-      transition: transform 60ms cubic-bezier(.2, .9, .3, 1),
-                  opacity 60ms ease;
-    }
+    .pk-song.pk-flip-in { animation: rowFlipIn 60ms cubic-bezier(.2, .9, .3, 1) both; }
 
     .pk-song:hover { background: var(--hover); }
 
@@ -967,9 +964,13 @@
       transition: transform 60ms cubic-bezier(.4, 0, .6, 1),
                   opacity 60ms ease;
     }
-    .row.flip-in {
-      transition: transform 60ms cubic-bezier(.2, .9, .3, 1),
-                  opacity 60ms ease;
+    /* 翻入用 animation 而不是 transition：render 完立刻能播，不用「先压扁 → 强制布局 → 等一帧」，
+       那一帧正是「整页空白」的主因。delay 期间靠 animation 的 backwards 保持压扁，到点自己展开。 */
+    .row.flip-in { animation: rowFlipIn 60ms cubic-bezier(.2, .9, .3, 1) both; }
+
+    @keyframes rowFlipIn {
+      from { transform: scaleY(0); opacity: .2; }
+      to   { transform: scaleY(1); opacity: 1; }
     }
 
     /* 搜索定位：那一行柔着亮两下。
@@ -1318,10 +1319,7 @@
       transition: transform 60ms cubic-bezier(.4, 0, .6, 1),
                   opacity 60ms ease;
     }
-    .queue-item.q-flip-in {
-      transition: transform 60ms cubic-bezier(.2, .9, .3, 1),
-                  opacity 60ms ease;
-    }
+    .queue-item.q-flip-in { animation: rowFlipIn 60ms cubic-bezier(.2, .9, .3, 1) both; }
 
     /* 右键歌曲下方拉开的那 0.5 行：三个按钮平分宽度。
        高度从 0 展开，像抽屉；宽度不变，所以不会挤动歌名。 */
@@ -2923,25 +2921,18 @@
           }
         }
 
-        // 3. 新内容先无过渡地摆成压扁状态，再强制一次布局把起点固化
+        // 3. 新内容直接挂 animation：delay 期间靠 backwards 保持压扁，到点自己展开。
+        //    省掉了「先摆压扁态 → 强制布局 → 等一帧」那段全空时间。
         const inRows = flipTargetRows()
         if (inRows.length) {
-          inRows.forEach(r => r.classList.add('flip-hidden'))
-          const scroller = document.querySelector('.list-scroll')
-          if (scroller) void scroller.offsetHeight
-
-          // 4. 下一帧再展开，否则两次 class 变更会在同一帧里合并，看不到过渡。
-          //    展开从底部往上传：延迟倒过来算，形成「压下去、从下面顶上来的流动感」
-          await new Promise(r => requestAnimationFrame(r))
           inRows.forEach((r, i) => {
-            r.classList.remove('flip-hidden')
-            r.style.transitionDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
+            r.style.animationDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
             r.classList.add('flip-in')
           })
-          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS)))
+          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS) + 20))
           inRows.forEach(r => {
             r.classList.remove('flip-in')
-            r.style.transitionDelay = ''
+            r.style.animationDelay = ''
           })
         }
 
@@ -3011,18 +3002,14 @@
 
         const inRows = flipTargetRows()
         if (inRows.length) {
-          inRows.forEach(r => r.classList.add('flip-hidden'))
-          void scroller.offsetHeight
-          await new Promise(r => requestAnimationFrame(r))
           inRows.forEach((r, i) => {
-            r.classList.remove('flip-hidden')
-            r.style.transitionDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
+            r.style.animationDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
             r.classList.add('flip-in')
           })
-          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS)))
+          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS) + 20))
           inRows.forEach(r => {
             r.classList.remove('flip-in')
-            r.style.transitionDelay = ''
+            r.style.animationDelay = ''
           })
         }
       } finally {
@@ -3296,21 +3283,16 @@
     function flipPickerSongs (g) {
       const rows = [...g.querySelectorAll('.pk-song')].slice(0, PK_FLIP_MAX)
       if (!rows.length) return
-      rows.forEach(r => r.classList.add('pk-flip-hidden'))
-      void g.offsetHeight
-      requestAnimationFrame(() => {
-        rows.forEach((r, i) => {
-          r.classList.remove('pk-flip-hidden')
-          r.style.transitionDelay = `${i * PK_FLIP_STAGGER}ms`
-          r.classList.add('pk-flip-in')
-        })
-        setTimeout(() => {
-          rows.forEach(r => {
-            r.classList.remove('pk-flip-in')
-            r.style.transitionDelay = ''
-          })
-        }, 60 + PK_FLIP_STAGGER * rows.length + 80)
+      rows.forEach((r, i) => {
+        r.style.animationDelay = `${i * PK_FLIP_STAGGER}ms`
+        r.classList.add('pk-flip-in')
       })
+      setTimeout(() => {
+        rows.forEach(r => {
+          r.classList.remove('pk-flip-in')
+          r.style.animationDelay = ''
+        })
+      }, 60 + PK_FLIP_STAGGER * rows.length + 80)
     }
 
     function openPicker () {
@@ -4100,16 +4082,12 @@
         cur.scrollIntoView({ block: 'center' })
 
         const inn = visibleIn()
-        inn.forEach(el => el.classList.add('q-flip-hidden'))
-        void queueList.offsetHeight
-        await new Promise(r => requestAnimationFrame(r))
         inn.forEach((el, i) => {
-          el.classList.remove('q-flip-hidden')
-          el.style.transitionDelay = `${(inn.length - 1 - i) * 6}ms`
+          el.style.animationDelay = `${(inn.length - 1 - i) * 6}ms`
           el.classList.add('q-flip-in')
         })
-        await new Promise(r => setTimeout(r, 60 + 6 * Math.max(0, inn.length - 1)))
-        inn.forEach(el => { el.classList.remove('q-flip-in'); el.style.transitionDelay = '' })
+        await new Promise(r => setTimeout(r, 60 + 6 * Math.max(0, inn.length - 1) + 20))
+        inn.forEach(el => { el.classList.remove('q-flip-in'); el.style.animationDelay = '' })
       } finally {
         queueFlipping = false
       }
