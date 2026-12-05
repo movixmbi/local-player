@@ -99,7 +99,7 @@
       height: 40px;
       font: inherit;
       font-size: 14px;
-      padding: 0 18px;
+      padding: 0 40px 0 18px;
       border-radius: 12px;
       border: 1px solid var(--line);
       background: rgba(94, 63, 20, .05);
@@ -107,6 +107,28 @@
       outline: none;
       transition: border-color 160ms ease, background 160ms ease;
     }
+
+    /* 一键清除：平时藏着，鼠标进到搜索框区域才浮出来，避免空框时也挂个叉 */
+    .search-clear {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 22px; height: 22px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 16px;
+      line-height: 1;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+    }
+    .search-wrap:hover .search-clear { opacity: 1; pointer-events: auto; }
+    .search-clear:hover { background: var(--hover); color: var(--text); }
 
     .search:focus { border-color: var(--accent-45); background: var(--panel-solid); }
     .search::placeholder { color: var(--dim); }
@@ -518,6 +540,24 @@
 
     .select:hover { border-color: var(--accent-35); color: var(--text); }
 
+    /* 排序下拉：自绘。原生 select 的弹出层在 Windows 上由系统绘制，
+       那道蓝色高亮改不动，和整套暖色主题打架，所以换成普通按钮 + 菜单。 */
+    .sort-wrap { position: relative; }
+    .sort-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      min-width: 132px;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 6px;
+      display: none;
+      z-index: 80;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
+    }
+    .sort-menu.show { display: block; animation: pop 150ms ease both; }
+
     .list-scroll { flex: 1; overflow-y: auto; padding: 0 46px 12px 24px; min-height: 0; }
 
     .list-scroll::-webkit-scrollbar { width: var(--sbw); }
@@ -886,6 +926,40 @@
                   transform 280ms cubic-bezier(.34, 1.56, .64, 1);
     }
     .head-act:hover { color: var(--accent); border-color: var(--accent-35); background: var(--accent-dim); }
+
+    /* 「置顶 ⇄ 取消置顶」：两面绕 X 轴翻转。
+       宽度按较宽的那面固定，切换时表头不会跟着抖。 */
+    .head-pin {
+      position: relative;
+      width: 62px;
+      perspective: 400px;
+      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .head-pin .pin-face {
+      display: block;
+      transition: transform 240ms cubic-bezier(.4, .1, .2, 1), opacity 180ms ease;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      white-space: nowrap;
+    }
+    .head-pin .pin-face-on {
+      position: absolute;
+      left: 0; right: 0; top: 50%;
+      transform: translateY(-50%) rotateX(-90deg);
+      opacity: 0;
+      text-align: center;
+    }
+    .head-pin.pinned .pin-face-off {
+      transform: rotateX(90deg);
+      opacity: 0;
+    }
+    .head-pin.pinned .pin-face-on {
+      transform: translateY(-50%) rotateX(0);
+      opacity: 1;
+    }
 
     /* 编号 ⇄ 勾选框：只切显示，不重建 DOM */
     .idx-num { display: inline; }
@@ -1502,8 +1576,9 @@
     /* 居中靠 left:50% + translateX(-50%)，但 pop 动画里的 transform 会整个盖掉它，
        both 填充后连终态都停在被覆盖的版本上 —— 菜单于是右偏半个自身宽度。
        所以居中浮层用一条自带 translateX 的关键帧，more-menu 继续用 pop。 */
-    .mode-menu { bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); }
-    .mode-menu.show { display: block; animation: popCenter 150ms ease both; }
+    /* 和按钮左边缘对齐、向右展开。居中的话左半边会压到旁边的耳机上。 */
+    .mode-menu { bottom: calc(100% + 10px); left: 0; transform: none; }
+    .mode-menu.show { display: block; animation: pop 150ms ease both; }
     .more-menu.show { display: block; animation: pop 150ms ease both; }
 
     /* 模式菜单项：线条图标 + 文字。图标比按钮里的小一号（按钮 19px，这里 15px） */
@@ -1733,6 +1808,7 @@
     <div class="path" id="path">还没有选择文件夹</div>
     <div class="search-wrap">
       <input class="search" id="search" type="text" placeholder="搜索标题或歌手" autocomplete="off" />
+      <button class="search-clear" id="searchClear" title="清除" aria-label="清除">×</button>
       <div class="search-panel" id="searchPanel"></div>
     </div>
   </header>
@@ -1769,10 +1845,13 @@
         </div>
         <div class="tools-right">
           <button class="icon-btn" id="addSongBtn" title="往歌单添加歌曲" style="display:none">+</button>
-          <select class="select" id="sortSelect" style="display:none">
-            <option value="added">按添加顺序</option>
-            <option value="name">按名称</option>
-          </select>
+          <div class="sort-wrap" id="sortWrap" style="display:none">
+            <button class="select" id="sortBtn">按添加顺序</button>
+            <div class="sort-menu" id="sortMenu">
+              <div class="menu-item" data-sort="added">按添加顺序</div>
+              <div class="menu-item" data-sort="name">按名称</div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1865,6 +1944,7 @@
   <script>
     const pickBtn = document.getElementById('pick')
     const searchEl = document.getElementById('search')
+    const searchClear = document.getElementById('searchClear')
     const searchPanel = document.getElementById('searchPanel')
     const listEl = document.getElementById('list')
     const emptyEl = document.getElementById('empty')
@@ -1887,7 +1967,9 @@
     const playlistList = document.getElementById('playlistList')
     const addPlaylistBtn = document.getElementById('addPlaylistBtn')
     const currentPlaylistName = document.getElementById('currentPlaylistName')
-    const sortSelect = document.getElementById('sortSelect')
+    const sortWrap = document.getElementById('sortWrap')
+    const sortBtn = document.getElementById('sortBtn')
+    const sortMenu = document.getElementById('sortMenu')
     const addSongBtn = document.getElementById('addSongBtn')
     const pickerPanel = document.getElementById('pickerPanel')
     const pickerSearch = document.getElementById('pickerSearch')
@@ -2242,11 +2324,11 @@
       songCountEl.textContent = `${songs.length} 首`
 
       if (pl && !pl.isDefault) {
-        sortSelect.style.display = ''
-        sortSelect.value = pl.sort === 'name' ? 'name' : 'added'
+        sortWrap.style.display = ''
+        sortBtn.textContent = pl.sort === 'name' ? '按名称' : '按添加顺序'
         addSongBtn.style.display = ''
       } else {
-        sortSelect.style.display = 'none'
+        sortWrap.style.display = 'none'
         addSongBtn.style.display = 'none'
       }
 
@@ -2274,7 +2356,10 @@
             <span class="head-title-face head-title-acts">
               <button class="head-act" data-batch="add">+</button>
               <button class="head-act" data-batch="remove">−</button>
-              <button class="head-act" data-batch="pin">置顶</button>
+              <button class="head-act head-pin" data-batch="pin">
+                <span class="pin-face pin-face-off">置顶</span>
+                <span class="pin-face pin-face-on">取消置顶</span>
+              </button>
             </span>
           </span>
           <span>歌手</span>
@@ -2315,6 +2400,17 @@
     }
 
     /* ---------- 批量选择 ---------- */
+    /* 批量模式下：选中的歌是否都已置顶，决定「置顶」按钮翻到哪一面 */
+    function updatePinButton () {
+      const btn = listEl.querySelector('.head-pin')
+      if (!btn) return
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      const paths = [...pickedPaths]
+      const allPinned = paths.length > 0 && paths.every(p => pl.pinned.includes(p))
+      btn.classList.toggle('pinned', allPinned)
+    }
+
     /* 只切 class、不重建列表，避免 500 行重排造成闪烁 */
     function applyBatchUI () {
       const batch = batchStage > 0
@@ -2328,6 +2424,7 @@
         const box = row.querySelector('.pick')
         if (box) box.classList.toggle('on', on)
       })
+      updatePinButton()
     }
 
     function exitBatch () {
@@ -2365,6 +2462,7 @@
       row.classList.toggle('picked', !wasOn)
       const box = row.querySelector('.pick')
       if (box) box.classList.toggle('on', !wasOn)
+      updatePinButton()
     }
 
     async function doBatchAction (kind) {
@@ -2380,9 +2478,16 @@
 
       if (kind === 'pin') {
         if (pl.isDefault) return
+        // 选中的都已置顶 → 这次是「取消置顶」，否则是「置顶」
+        const allPinned = paths.every(p => pl.pinned.includes(p))
         paths.forEach(p => {
-          if (!pl.pinned.includes(p)) pl.pinned.push(p)
-          insertByRule(pl, p, true)
+          if (allPinned) {
+            pl.pinned = pl.pinned.filter(x => x !== p)
+            insertByRule(pl, p, false)
+          } else {
+            if (!pl.pinned.includes(p)) pl.pinned.push(p)
+            insertByRule(pl, p, true)
+          }
         })
         await savePlaylists()
         renderMain()
@@ -3154,6 +3259,7 @@
       plMoreMenu.classList.remove('show')
       songMoreMenu.classList.remove('show')
       addToMenu.classList.remove('show')
+      modeMenu.classList.remove('show')
     }
 
     /* ---------- 歌曲操作 ---------- */
@@ -3552,6 +3658,14 @@
       }
     })
 
+    /* 一键清除：清空关键词、收起面板，焦点留在框里方便接着输入 */
+    searchClear.onclick = e => {
+      e.stopPropagation()
+      searchEl.value = ''
+      searchPanel.classList.remove('show')
+      searchEl.focus()
+    }
+
     searchPanel.addEventListener('click', e => {
       // 往回翻（第 2 页起才有）
       const back = e.target.closest('.slot-back')
@@ -3564,6 +3678,9 @@
         if (slot.dataset.pl && slot.dataset.path) jumpToPlaylist(slot.dataset.pl, slot.dataset.path)
         return
       }
+      // 板块区里没被板块占据的位置（末页不足三块时留的空档）什么都不该触发，
+      // 否则会掉进下面按整行跳转的逻辑，看起来像「跳到了本歌单」。
+      if (e.target.closest('.slots')) return
       const item = e.target.closest('.search-item')
       if (!item) return
       jumpToSong(item.dataset.path)
@@ -3640,6 +3757,7 @@
       }
       if (!e.target.closest('.search-wrap')) searchPanel.classList.remove('show')
       if (!e.target.closest('.mode-wrap')) modeMenu.classList.remove('show')
+      if (!e.target.closest('.sort-wrap')) sortMenu.classList.remove('show')
       if (!e.target.closest('.pl-more') && !e.target.closest('#plMoreMenu')) plMoreMenu.classList.remove('show')
       if (!e.target.closest('.row-act') && !e.target.closest('#songMoreMenu') && !e.target.closest('#addToMenu')) {
         songMoreMenu.classList.remove('show')
@@ -4413,10 +4531,19 @@
       renderAll()
     })
 
-    sortSelect.onchange = async () => {
+    sortBtn.onclick = e => {
+      e.stopPropagation()
+      sortMenu.classList.toggle('show')
+    }
+
+    sortMenu.onclick = async e => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
       const pl = getPlaylist(currentPlaylistId)
       if (!pl || pl.isDefault) return
-      pl.sort = sortSelect.value
+      pl.sort = item.dataset.sort
+      sortBtn.textContent = item.textContent
+      sortMenu.classList.remove('show')
       applySort(pl)
       await savePlaylists()
       renderAll()
