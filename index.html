@@ -108,12 +108,13 @@
       transition: border-color 160ms ease, background 160ms ease;
     }
 
-    /* 一键清除：平时藏着，鼠标进到搜索框区域才浮出来，避免空框时也挂个叉 */
+    /* 一键清除：平时藏着，鼠标进到搜索框区域才浮出来，避免空框时也挂个叉。
+       居中用 top 算，不用 transform —— 全局按压是 transform: scale(.94) !important，
+       会把 translateY(-50%) 顶掉，按钮就会往上一跳。 */
     .search-clear {
       position: absolute;
       right: 10px;
-      top: 50%;
-      transform: translateY(-50%);
+      top: calc(50% - 11px);
       width: 22px; height: 22px;
       padding: 0;
       border: none;
@@ -504,6 +505,13 @@
       padding: 12px var(--edge-right) 4px 24px;
       flex: none;
       position: relative;
+      /* 兜住翻转动效：playing 行 76px 翻到 88° 时顶部翘得比普通行高，
+         会越过表头（z-index 2）顶到这一栏。这里不给层级就是 auto，
+         会被 z-index:1 的翻出浮层盖住 —— 表现就是「歌名飘到表头上面」。
+         光有 z-index 不够：这一栏原本是透明的，透过去照样看得见，
+         所以必须同时给底色，把下面的东西挡住。 */
+      z-index: 3;
+      background: var(--panel);
       /* 曲库不显示排序下拉和「+」，.tools-right 是空的，这一栏只剩标题撑着，
          会比普通歌单矮 13.6px，连带表头整体上移。钉住下限，让所有歌单的表头对齐。 */
       min-height: 47.2px;
@@ -657,6 +665,15 @@
 
     .pk-group-head:hover { background: var(--hover); }
 
+    /* 展开的组头吸在滚动容器顶部：滚到哪儿都能点它收起，不会被内容埋掉 */
+    .pk-group.open > .pk-group-head {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--panel-card);
+    }
+    .pk-group.open > .pk-group-head:hover { background: var(--hover); }
+
     .pk-arrow {
       width: 11px;
       flex: none;
@@ -670,14 +687,16 @@
     .pk-group.open .pk-arrow { transform: rotate(90deg); }
 
     .pk-name {
-      flex: 1;
+      /* 不再占满整行：定位按钮要紧跟在名字后面，
+         剩下的空间由数字用 margin-left: auto 推到底 */
+      flex: 0 1 auto;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    .pk-count { flex: none; font-size: 11px; color: var(--dim); }
+    .pk-count { flex: none; margin-left: auto; font-size: 11px; color: var(--dim); }
 
     /* 歌单名后面的「定位到正在播放」：悬停才浮出来，和左栏的 ⋯ 一个规矩 */
     .pk-locate {
@@ -733,7 +752,9 @@
       opacity: 0;
       transition: none;
     }
-    .pk-song.pk-flip-in { animation: rowFlipIn 60ms cubic-bezier(.2, .9, .3, 1) both; }
+    .pk-song.pk-flip-in { animation: rowFlipIn 80ms cubic-bezier(.2, .9, .3, 1) both; }
+    /* 定位时先翻走再翻来，和主列表同一套 */
+    .pk-song.pk-flip-out { animation: rowFlipOut 80ms cubic-bezier(.4, 0, .8, 1) both; }
 
     .pk-song:hover { background: var(--hover); }
 
@@ -851,8 +872,12 @@
       position: sticky;
       top: 0;
       /* 必须是实色：表头是 sticky 的，滚动时行会从底下经过，
-         半透明会把歌名透上来跟「标题」叠在一起 */
-      background: #f8eeda;
+         半透明会把歌名透上来跟「标题」叠在一起。
+         颜色跟它上方的 main-tools 取同一个面板色，看起来才是一整块。 */
+      background: var(--panel);
+      /* 底色与列表一致之后，边界只剩这一条线；
+         playing 行 76px 高、紧贴表头只有 2px，翻转时靠它把分界钉住。 */
+      box-shadow: inset 0 -1px 0 rgba(94, 63, 20, .16);
       z-index: 2;
       transition: grid-template-columns 320ms cubic-bezier(.4, .1, .2, 1),
                   gap 320ms cubic-bezier(.4, .1, .2, 1);
@@ -927,40 +952,6 @@
     }
     .head-act:hover { color: var(--accent); border-color: var(--accent-35); background: var(--accent-dim); }
 
-    /* 「置顶 ⇄ 取消置顶」：两面绕 X 轴翻转。
-       宽度按较宽的那面固定，切换时表头不会跟着抖。 */
-    .head-pin {
-      position: relative;
-      width: 62px;
-      perspective: 400px;
-      overflow: hidden;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .head-pin .pin-face {
-      display: block;
-      transition: transform 240ms cubic-bezier(.4, .1, .2, 1), opacity 180ms ease;
-      backface-visibility: hidden;
-      -webkit-backface-visibility: hidden;
-      white-space: nowrap;
-    }
-    .head-pin .pin-face-on {
-      position: absolute;
-      left: 0; right: 0; top: 50%;
-      transform: translateY(-50%) rotateX(-90deg);
-      opacity: 0;
-      text-align: center;
-    }
-    .head-pin.pinned .pin-face-off {
-      transform: rotateX(90deg);
-      opacity: 0;
-    }
-    .head-pin.pinned .pin-face-on {
-      transform: translateY(-50%) rotateX(0);
-      opacity: 1;
-    }
-
     /* 编号 ⇄ 勾选框：只切显示，不重建 DOM */
     .idx-num { display: inline; }
     .pick {
@@ -1022,41 +1013,48 @@
       contain-intrinsic-size: auto calc(var(--row-h, 54px) - 14px);
     }
 
-    /* 切歌单的翻转：只给可见的那二十来行加，不给容器加。
+    /* 切歌单的翻转：只给可见的十几行加，不给容器加。
        容器级 transform 会让浏览器为全部 513 行做分层（实测 Layerize 314ms），
-       而只落在行上时是 30ms —— 这是这次改动里最关键的一条。
-       flip-hidden 是「无过渡地摆成压扁状态」，用来给翻入做起点。
+       只落在行上时是 30ms —— 这是这次改动里最关键的一条。
+       形态：绕 X 轴的 3D 翻牌。翻出向前倒 88°，翻入从反方向立起来，
+       相邻行错开 FLIP_STAGGER，形成一道从上往下推的波。
+       两个都用 animation：翻出挂在克隆行上，克隆是刚插入的元素，
+       用 transition 拿不到「变化前」的值（实测 transitionrun 根本不发），
+       而 animation 自带 from 帧，不依赖起点。
        时长和错峰要和 JS 里的 FLIP_OUT_MS / FLIP_IN_MS / FLIP_STAGGER 对得上。 */
-    .row.flip-hidden {
-      transform: scaleY(0);
-      opacity: .2;
-      transition: none;
-    }
     .row.flip-out {
-      transform: scaleY(0);
-      opacity: .2;
-      transition: transform 60ms cubic-bezier(.4, 0, .6, 1),
-                  opacity 60ms ease;
+      transform-origin: center center;
+      animation: rowFlipOut 80ms cubic-bezier(.4, 0, .8, 1) both;
     }
-    /* 翻入用 animation 而不是 transition：render 完立刻能播，不用「先压扁 → 强制布局 → 等一帧」，
-       那一帧正是「整页空白」的主因。delay 期间靠 animation 的 backwards 保持压扁，到点自己展开。 */
-    .row.flip-in { animation: rowFlipIn 60ms cubic-bezier(.2, .9, .3, 1) both; }
+
+    @keyframes rowFlipOut {
+      from { transform: perspective(700px) rotateX(0deg);  opacity: 1; }
+      to   { transform: perspective(700px) rotateX(88deg); opacity: 0; }
+    }
+
+    .row.flip-in {
+      transform-origin: center center;
+      animation: rowFlipIn 80ms cubic-bezier(.2, .9, .3, 1) both;
+    }
 
     @keyframes rowFlipIn {
-      from { transform: scaleY(0); opacity: .2; }
-      to   { transform: scaleY(1); opacity: 1; }
+      from { transform: perspective(700px) rotateX(-88deg); opacity: 0; }
+      to   { transform: perspective(700px) rotateX(0deg);   opacity: 1; }
     }
 
-    /* 翻出用的浮层：把旧行克隆成 fixed 定位的替身放上来继续压扁，
-       原列表就能立刻换内容开始翻入 —— 两段动画真正重叠，中间没有「全空」的一瞬。 */
+    /* 翻出用的浮层：把旧行克隆成 fixed 定位的替身放上来继续翻倒，
+       原列表就能立刻换内容开始翻入。
+       z-index 必须低于 sticky 表头（.head 是 2）：翻到 88° 时行会翘起，
+       playing 行有 76px 高，翘起来会压到表头上 —— 这个层级把它压回去。 */
     .flip-overlay {
       position: fixed;
       inset: 0;
       pointer-events: none;
-      z-index: 200;
+      z-index: 1;
     }
-    /* 替身不需要入场动画，位置和背景由 JS 按原行设成内联 */
+    /* 替身只要翻转动作，不要行自己的入场淡入 */
     .flip-overlay .row { animation: none !important; }
+    .flip-overlay .row.flip-out { animation: rowFlipOut 80ms cubic-bezier(.4, 0, .8, 1) both !important; }
 
     /* 搜索定位：那一行柔着亮两下。
        用户明确要的是「淡亮」，不是「高亮」——所以用接近白色的一层浅浅浮起来，
@@ -1208,7 +1206,9 @@
     /* 切歌单时不做整屏淡入：500 多行同时从透明浮现，看起来像闪一下 */
     /* 只按掉入场动画（fadein）。别写成 `#list.no-fade .row`——那和
        `#list .row.flash-soft` 同优先级，同分时后定义的赢，会把搜索定位的淡亮一起按死。 */
-    #list.no-fade .row:not(.flash-soft) { animation: none; }
+    /* 把 flip-in / flip-out 排除在外 —— 之前写成 :not(.flash-soft)，
+       它按掉了所有 animation，翻入从第二次渲染起就没播过。 */
+    #list.no-fade .row:not(.flash-soft):not(.flip-in):not(.flip-out) { animation: none; }
     .row.drop-before::after,
     .row.drop-after::after {
       content: "";
@@ -1315,24 +1315,45 @@
       box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
     }
 
-    /* 出现动效：先在按钮上方亮一个点，向右拉成横线，再由线向上展开成面板。
+    /* 出现动效：先在按钮上方亮一个点，向左拉成横线，再由线向上展开成面板。
        三段共用一条 380ms 的时间轴：0–8% 点，8–35% 线，35–100% 展开。 */
     .queue-menu.show {
       display: block;
       animation: queueOpen 380ms cubic-bezier(.4, .1, .2, 1) both;
     }
 
-    .queue-menu.show::before {
+    /* 第一段线段挂在 .queue-wrap 上，不能挂在 .queue-menu 上 ——
+       后者有 overflow: hidden（展开时要用它裁 max-height），
+       而这条线落在面板外面 7px，会被面板自己裁掉，永远看不见。
+       锚点固定在 right，宽度从 3px 长到 292px，所以是向左拉出来。 */
+    .queue-wrap::after {
       content: "";
       position: absolute;
-      bottom: -7px;
       right: 14px;
+      bottom: calc(100% + 3px);
+      /* 基础宽度就是满线宽，不是 0：打开动画结束时线停在 292px/opacity 0，
+         收起动画再从 292px 起 —— 如果基础值是 0，两个动画交接的那一帧
+         会先闪回 0 再跳回 292，看起来就是「线闪一下、变短再变长」。 */
+      width: 292px;
       height: 3px;
       border-radius: 2px;
       background: var(--accent);
+      opacity: 0;
       transform-origin: right center;
+      pointer-events: none;
+    }
+
+    .queue-wrap:has(.queue-menu.show:not(.closing))::after {
       animation: queueSpark 380ms ease both;
     }
+
+    /* 收起：和打开反着来 —— 面板从底部向上压成一条线，然后这条线淡出。
+       整段 380ms，和出现共用一条时间轴。 */
+    .queue-menu.closing {
+      display: block;
+      animation: queueClose 380ms cubic-bezier(.4, .1, .2, 1) both;
+    }
+
 
     @keyframes queueSpark {
       0%   { width: 3px; opacity: 0; }
@@ -1345,6 +1366,14 @@
     @keyframes queueOpen {
       0%, 35% { max-height: 0; opacity: 0; }
       100%    { max-height: 420px; opacity: 1; }
+    }
+
+    /* 面板从底部向上压，压到只剩一条 1px 边线，然后整条淡出。
+       不再做「线缩成点」：那需要在两个动画之间切换宽度，交接那一帧必然闪。 */
+    @keyframes queueClose {
+      0%   { max-height: 420px; opacity: 1; }
+      80%  { max-height: 0;     opacity: 1; }
+      100% { max-height: 0;     opacity: 0; }
     }
 
     .queue-head {
@@ -1392,6 +1421,12 @@
     .queue-item:hover { background: var(--hover); }
     /* 单击选中：只做视觉反馈，不切歌。和「正在播放」的暖黄底区分开 */
     .queue-item.sel { background: var(--accent-dim); }
+    /* 5 秒后淡出，和主列表单击同一套节奏：第 4 秒起渐隐，第 5 秒归零。
+       正在播放那首有更重的底色，不参与淡隐。 */
+    .queue-item.sel.fading:not(.playing) {
+      background: transparent;
+      transition: background 1000ms linear;
+    }
     .queue-item.dragging { opacity: .45; }
     .queue-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
     .queue-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
@@ -1406,29 +1441,51 @@
     }
     .queue-item.q-flip-in { animation: rowFlipIn 60ms cubic-bezier(.2, .9, .3, 1) both; }
 
-    /* 右键歌曲下方拉开的那 0.5 行：三个按钮平分宽度。
-       高度从 0 展开，像抽屉；宽度不变，所以不会挤动歌名。 */
+    /* 右键歌曲下方拉开的一条操作带：三个动作平分整行宽度。
+       整条不带左右内边距、按钮之间不留缝，视觉上是「一条」而不是「三个按钮」；
+       分隔靠 1px 竖线，悬浮才提亮 —— 和搜索面板里那一排板块同一套语言。
+       高度 = 一行行高（约 30px），靠「是一条」而不是「高度」来消化拥挤感。 */
     .queue-acts {
       display: flex;
-      gap: 6px;
+      gap: 0;
       height: 0;
-      padding: 0 8px;
+      padding: 0;
       overflow: hidden;
+      border-radius: 6px;
       transition: height 200ms cubic-bezier(.4, .1, .2, 1),
                   padding 200ms cubic-bezier(.4, .1, .2, 1);
     }
-    .queue-acts.open { height: 30px; padding: 3px 8px; }
+    .queue-acts.open { height: 30px; padding: 0; }
+
     .queue-acts button {
       flex: 1;
+      position: relative;
       border: none;
-      border-radius: 6px;
-      background: var(--panel-warm);
+      border-radius: 0;
+      background: transparent;
       color: var(--muted);
-      font-size: 11px;
+      font-size: 10px;
+      letter-spacing: .02em;
       cursor: pointer;
       transition: background 140ms ease, color 140ms ease;
     }
+
+    /* 块与块之间的分隔线：除第一块外，每块左边一条，竖直居中 */
+    .queue-acts button + button::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 1px;
+      height: 12px;
+      background: rgba(94, 63, 20, .14);
+    }
+
     .queue-acts button:hover { background: var(--accent-dim); color: var(--accent); }
+    /* 整条两端的圆角由容器裁出来，这里只负责让悬浮底色贴合两端 */
+    .queue-acts button:first-child { border-radius: 6px 0 0 6px; }
+    .queue-acts button:last-child { border-radius: 0 6px 6px 0; }
     /* 正在播放的那首：上下各多 3px，比周围高一点，一眼能挑出来 */
     .queue-item.playing {
       color: var(--accent);
@@ -1606,6 +1663,8 @@
 
     .menu-item:hover { background: var(--hover); color: var(--text); }
     .menu-item.active { color: var(--accent); }
+    /* 当前没有可撤销的排序时，「撤销刚刚排序」不该可点 */
+    .menu-item.disabled { opacity: .35; pointer-events: none; }
     .menu-item.danger:hover { color: #c0392b; background: rgba(192, 57, 43, .08); }
 
     .progress-row span {
@@ -1846,10 +1905,12 @@
         <div class="tools-right">
           <button class="icon-btn" id="addSongBtn" title="往歌单添加歌曲" style="display:none">+</button>
           <div class="sort-wrap" id="sortWrap" style="display:none">
-            <button class="select" id="sortBtn">按添加顺序</button>
+            <button class="select" id="sortBtn">按时间排序</button>
             <div class="sort-menu" id="sortMenu">
-              <div class="menu-item" data-sort="added">按添加顺序</div>
-              <div class="menu-item" data-sort="name">按名称</div>
+              <div class="menu-item" data-sort="undo">撤销刚刚排序</div>
+              <div class="menu-item" data-sort="name">按名称排序</div>
+              <div class="menu-item" data-sort="added">按时间排序</div>
+              <div class="menu-item" data-sort="startup">上次启动的排序</div>
             </div>
           </div>
         </div>
@@ -1933,7 +1994,6 @@
   </div>
 
   <div class="more-menu" id="songMoreMenu">
-    <div class="menu-item" data-act="top">置顶</div>
     <div class="menu-item" data-act="skip">跳过</div>
     <div class="menu-item" data-act="next">下首播放</div>
     <div class="menu-item" data-act="loop">单曲循环</div>
@@ -2033,8 +2093,23 @@
 
     let libraryItems = []
     let playlists = [
-      { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], pinned: [], added: [], sort: 'name' }
+      { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], added: [], sort: 'name' }
     ]
+
+    /* 会话级顺序：只在本次启动内有效，退出即丢，不落盘。
+       sessionOrder 是当前显示和播放用的顺序；sortMode 说明它是怎么来的；
+       sortHistory 是排序操作的撤销栈（菜单「撤销刚刚排序」和 Ctrl+Z）。
+       手动拖拽的结果另存进每个歌单的 pl.manualOrder（持久化），
+       「上次启动的排序」就是把它取回来 —— 重启后默认仍按规则排序。 */
+    const sessionOrder = new Map()   // playlistId -> path[]
+    const sortMode = new Map()       // playlistId -> 'manual' | 'name' | 'added' | 'startup'
+    const sortHistory = new Map()    // playlistId -> [{ order, mode, sort }]
+    const SORT_LABEL = {
+      manual: '手动排序',
+      name: '按名称排序',
+      added: '按时间排序',
+      startup: '上次启动的排序'
+    }
     let currentPlaylistId = 'library'
     let playingPlaylistId = 'library'
     let currentPath = null
@@ -2109,7 +2184,67 @@
         return list
       }
       const map = new Map(libraryItems.map(it => [it.path, it]))
-      return pl.songs.map(p => map.get(p)).filter(Boolean)
+      return orderOf(pl).map(p => map.get(p)).filter(Boolean)
+    }
+
+    /* 这个歌单「当前」的顺序。会话顺序优先；没有就拿持久顺序复制一份当起点。 */
+    function orderOf (pl) {
+      let cur = sessionOrder.get(pl.id)
+      if (!cur) {
+        cur = pl.songs.slice()
+        sessionOrder.set(pl.id, cur)
+      }
+      return cur
+    }
+
+    /* 把任意一份路径数组对齐到歌单当前的内容：删掉的剔除，新加的按它在
+       pl.songs 里的相对位置插进去。撤销、恢复、增删歌都走它。 */
+    function alignOrder (pl, arr) {
+      const valid = new Set(pl.songs)
+      const kept = (arr || []).filter(p => valid.has(p))
+      const have = new Set(kept)
+      for (const p of pl.songs) {
+        if (have.has(p)) continue
+        let at = kept.length
+        for (let j = pl.songs.indexOf(p) - 1; j >= 0; j--) {
+          const k = kept.indexOf(pl.songs[j])
+          if (k >= 0) { at = k + 1; break }
+        }
+        kept.splice(at, 0, p)
+        have.add(p)
+      }
+      return kept
+    }
+
+    /* 增删歌之后，把会话顺序跟持久顺序对齐。 */
+    function syncOrder (pl) {
+      sessionOrder.set(pl.id, alignOrder(pl, orderOf(pl)))
+    }
+
+    /* 一次排序操作（拖拽 / 切规则 / 回到启动排序）之前，先把当前状态压进撤销栈。 */
+    function pushSortUndo (pl) {
+      const stack = sortHistory.get(pl.id) || []
+      stack.push({
+        order: orderOf(pl).slice(),
+        mode: sortMode.get(pl.id) || pl.sort,
+        sort: pl.sort
+      })
+      if (stack.length > 60) stack.shift()
+      sortHistory.set(pl.id, stack)
+    }
+
+    /* 撤销上一次排序。有就撤，返回 true。 */
+    function undoSort (pl) {
+      const stack = sortHistory.get(pl.id)
+      if (!stack || !stack.length) return false
+      const snap = stack.pop()
+      pl.sort = snap.sort
+      applySort(pl)
+      sessionOrder.set(pl.id, alignOrder(pl, snap.order))
+      sortMode.set(pl.id, snap.mode)
+      syncQueueToOrder(pl)
+      renderMain()
+      return true
     }
 
     function songByPath (path) {
@@ -2123,7 +2258,7 @@
     /* 保证曲库存在且排第一；「未分组」已砍掉，老数据里的这个歌单会被丢弃 */
     function normalizePlaylists () {
       let lib = playlists.find(p => p.kind === 'library' || p.id === 'library')
-      if (!lib) lib = { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], pinned: [], added: [], sort: 'name' }
+      if (!lib) lib = { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], added: [], sort: 'name' }
       lib.kind = 'library'
       lib.isDefault = true
       const others = playlists.filter(p => p !== lib && !p.isDefault && p.kind !== 'ungrouped' && p.id !== 'ungrouped')
@@ -2160,6 +2295,50 @@
       requestAnimationFrame(frame)
     }
 
+    /* 这首歌当前在不在列表的可见区（表头以下、滚动容器底部以上）。
+       返回 { row, visible }；找不到这一行就返回 null。 */
+    function visibleInList (path) {
+      const songs = currentSongs()
+      const idx = songs.findIndex(it => it.path === path)
+      if (idx < 0) return null
+      const row = listEl.querySelectorAll('.row')[idx]
+      if (!row) return null
+      const scroller = document.querySelector('.list-scroll')
+      if (!scroller) return null
+      const scRect = scroller.getBoundingClientRect()
+      const rRect = row.getBoundingClientRect()
+      const headH = listEl.querySelector('.head')?.offsetHeight || 0
+      const top = rRect.top - scRect.top
+      const bottom = rRect.bottom - scRect.top
+      return { row, visible: top >= headH && bottom <= scRect.height }
+    }
+
+    /* 所有「滚到某首歌」都从这里走。
+         align          'center' 居中 / 'top' 贴第一行（让开 sticky 表头）
+         skipIfVisible  已经在可见区就不动（文档 1(5)）
+         motion         'flip' 翻页 / 'smooth' 平滑滚动
+         flash          到了之后淡亮一下 */
+    async function locate (path, { align = 'center', skipIfVisible = true, motion = 'flip', flash = false } = {}) {
+      const hit = visibleInList(path)
+      if (!hit) return false
+      if (skipIfVisible && hit.visible) {
+        if (flash) flashRow(hit.row)
+        return false
+      }
+      if (motion === 'smooth') {
+        smoothScrollToCenter(hit.row, 800, () => { if (flash) flashRow(hit.row) })
+        return true
+      }
+      // 目标在视口上方 → 往上滚，波从上往下压；在下方 → 反过来，波从下往上涌
+      const scroller = document.querySelector('.list-scroll')
+      const scRect = scroller.getBoundingClientRect()
+      const rRect = hit.row.getBoundingClientRect()
+      const direction = rRect.top < scRect.top ? 'down' : 'up'
+      await flipScrollTo({ focusPath: path, align, direction })
+      if (flash) flashRow(hit.row)
+      return true
+    }
+
     /* 「定位到未分组」的游标：
        - 首次点击时，如果正在播放的就是未分组的，先定位到它自己；
        - 其余情况按顺序往下走：第一首 → 第二首 → … → 绕回第一首。
@@ -2192,7 +2371,7 @@
       }
 
       setSelected(targetPath)
-      flipScrollTo({ focusPath: targetPath })
+      locate(targetPath, { align: 'center' })
     }
 
     function locateCurrent () {
@@ -2200,7 +2379,7 @@
       const songs = currentSongs()
       const idx = songs.findIndex(it => it.path === currentPath)
       if (idx >= 0) {
-        flipScrollTo({ focusPath: currentPath })
+        locate(currentPath, { align: 'center' })
         return
       }
       // 正在播的这首歌不在当前歌单里：切到播放来源歌单再定位（切歌单本身带翻转）
@@ -2218,51 +2397,26 @@
       return pl.added.indexOf(a) - pl.added.indexOf(b)
     }
 
-    /* 整区重排：只在「切换排序方式」时调用，会重置所有手动位置（第 31 条） */
+    /* 按规则整份重排「持久顺序」。这是唯一会覆盖手动拖拽的入口 ——
+       手动顺序活在会话层（见 orderOf），不落盘。 */
     function applySort (pl) {
       if (!pl || pl.isDefault) return
-      const pinned = pl.songs.filter(p => pl.pinned.includes(p)).sort((a, b) => ruleCompare(pl, a, b))
-      const normal = pl.songs.filter(p => !pl.pinned.includes(p)).sort((a, b) => ruleCompare(pl, a, b))
-      pl.songs = [...pinned, ...normal]
+      pl.songs.sort((a, b) => ruleCompare(pl, a, b))
     }
 
-    /* 只把一首歌按规则放进它所属的那一区，其他歌的相对顺序一律不动。
-       手动拖过的位置因此不会被「置顶另一首」冲掉（第 30 条）。
+    /* 新歌按规则插进持久顺序，其他歌的相对位置一律不动。
        定位方式：先算出含它在内的理想顺序，找到它前面那一首，
        再在实际顺序里插到那一首后面——理想顺序只用来当锚，不用来覆盖。 */
-    function insertByRule (pl, path, asPinned) {
-      const group = pl.songs.filter(p => p !== path && pl.pinned.includes(p) === asPinned)
-      const ideal = [...group, path].sort((a, b) => ruleCompare(pl, a, b))
+    function insertByRule (pl, path) {
+      const rest = pl.songs.filter(p => p !== path)
+      const ideal = [...rest, path].sort((a, b) => ruleCompare(pl, a, b))
       const i = ideal.indexOf(path)
       const anchor = i > 0 ? ideal[i - 1] : null
 
       const from = pl.songs.indexOf(path)
       if (from >= 0) pl.songs.splice(from, 1)
-
-      let at
-      if (anchor && pl.songs.includes(anchor)) {
-        at = pl.songs.indexOf(anchor) + 1
-      } else if (asPinned) {
-        at = 0
-      } else {
-        const firstNormal = pl.songs.findIndex(p => !pl.pinned.includes(p))
-        at = firstNormal < 0 ? pl.songs.length : firstNormal
-      }
+      const at = anchor && pl.songs.includes(anchor) ? pl.songs.indexOf(anchor) + 1 : 0
       pl.songs.splice(at, 0, path)
-    }
-
-    async function togglePin (path) {
-      const pl = getPlaylist(currentPlaylistId)
-      if (!pl || pl.isDefault) return
-      const wasPinned = pl.pinned.includes(path)
-      if (wasPinned) {
-        pl.pinned = pl.pinned.filter(p => p !== path)
-      } else {
-        pl.pinned.push(path)
-      }
-      insertByRule(pl, path, !wasPinned)
-      await savePlaylists()
-      renderMain()
     }
 
     /* ---------- 渲染 ---------- */
@@ -2325,7 +2479,8 @@
 
       if (pl && !pl.isDefault) {
         sortWrap.style.display = ''
-        sortBtn.textContent = pl.sort === 'name' ? '按名称' : '按添加顺序'
+        const mode = sortMode.get(pl.id) || pl.sort
+        sortBtn.textContent = SORT_LABEL[mode] || SORT_LABEL.name
         addSongBtn.style.display = ''
       } else {
         sortWrap.style.display = 'none'
@@ -2356,10 +2511,6 @@
             <span class="head-title-face head-title-acts">
               <button class="head-act" data-batch="add">+</button>
               <button class="head-act" data-batch="remove">−</button>
-              <button class="head-act head-pin" data-batch="pin">
-                <span class="pin-face pin-face-off">置顶</span>
-                <span class="pin-face pin-face-on">取消置顶</span>
-              </button>
             </span>
           </span>
           <span>歌手</span>
@@ -2400,16 +2551,6 @@
     }
 
     /* ---------- 批量选择 ---------- */
-    /* 批量模式下：选中的歌是否都已置顶，决定「置顶」按钮翻到哪一面 */
-    function updatePinButton () {
-      const btn = listEl.querySelector('.head-pin')
-      if (!btn) return
-      const pl = getPlaylist(currentPlaylistId)
-      if (!pl || pl.isDefault) return
-      const paths = [...pickedPaths]
-      const allPinned = paths.length > 0 && paths.every(p => pl.pinned.includes(p))
-      btn.classList.toggle('pinned', allPinned)
-    }
 
     /* 只切 class、不重建列表，避免 500 行重排造成闪烁 */
     function applyBatchUI () {
@@ -2424,7 +2565,6 @@
         const box = row.querySelector('.pick')
         if (box) box.classList.toggle('on', on)
       })
-      updatePinButton()
     }
 
     function exitBatch () {
@@ -2462,7 +2602,6 @@
       row.classList.toggle('picked', !wasOn)
       const box = row.querySelector('.pick')
       if (box) box.classList.toggle('on', !wasOn)
-      updatePinButton()
     }
 
     async function doBatchAction (kind) {
@@ -2476,24 +2615,6 @@
         return
       }
 
-      if (kind === 'pin') {
-        if (pl.isDefault) return
-        // 选中的都已置顶 → 这次是「取消置顶」，否则是「置顶」
-        const allPinned = paths.every(p => pl.pinned.includes(p))
-        paths.forEach(p => {
-          if (allPinned) {
-            pl.pinned = pl.pinned.filter(x => x !== p)
-            insertByRule(pl, p, false)
-          } else {
-            if (!pl.pinned.includes(p)) pl.pinned.push(p)
-            insertByRule(pl, p, true)
-          }
-        })
-        await savePlaylists()
-        renderMain()
-        return
-      }
-
       if (kind === 'remove') {
         if (pl.isDefault) return
         const ok = await openConfirm({
@@ -2503,8 +2624,8 @@
         })
         if (!ok) return
         pl.songs = pl.songs.filter(p => !paths.includes(p))
-        pl.pinned = pl.pinned.filter(p => !paths.includes(p))
         pl.added = pl.added.filter(p => !paths.includes(p))
+        syncOrder(pl)
         pickedPaths.clear()
         batchStage = 1
         await savePlaylists()
@@ -2731,15 +2852,11 @@
       goToSong(owners.length ? owners[0].id : 'library', path)
     }
 
-    /* 在当前列表里找到这首歌，滚到中间，到位后淡亮一下 */
+    /* 搜索跳转：滚到中间，并给这行 5 秒淡隐（和单击歌曲同一个效果）。
+       已经在可见区就只淡隐，不滚。 */
     function showAndFlashRow (path) {
-      const songs = currentSongs()
-      const idx = songs.findIndex(it => it.path === path)
-      if (idx < 0) return
-      const row = listEl.querySelectorAll('.row')[idx]
-      if (!row) return
-      // 等滚动到位再亮，否则动画在视口外就播完了
-      smoothScrollToCenter(row, 800, () => flashRow(row))
+      setSelected(path)
+      locate(path, { align: 'center', motion: 'smooth' })
     }
 
     /* 淡亮一下：一层很浅的白浮起来再落下。不是高亮，不是两次。 */
@@ -2751,22 +2868,25 @@
       row._flashTimer = setTimeout(() => row.classList.remove('flash-soft'), 500)
     }
 
-    /* ---------- 播放 ---------- */
-    function play (item, fromPlaylistId, loopOne = false, keepQueue = false) {
+    /* ---------- 播放 ----------
+       所有开播路径都从这里出去。第三个参数只有两个开关：
+         loop: 右键「单曲循环」—— 立即切到这首并循环它，切下一首即失效
+         auto: 由 next/prev 内部推进 —— 不重置插队队列，也不重洗随机序列 */
+    function play (item, fromPlaylistId, { loop = false, auto = false } = {}) {
       if (!item) return
-      // 自己挑歌（点播放、双击行、搜索定位）会重置插队上下文；只有 next() 消费队列时才保留
-      if (!keepQueue) { nextQueue = []; queueAnchor = null }
+      // 用户自己挑歌（双击、播放键、菜单点播）会重置插队上下文；内部推进时保留
+      if (!auto) { nextQueue = []; queueAnchor = null }
       if (fromPlaylistId) playingPlaylistId = fromPlaylistId
       // 换了播放来源歌单：队列顺序整份重建（切歌单后不该带着上一个歌单的排序）
       if (fromPlaylistId && fromPlaylistId !== queueOrderOwner) {
         queueOrder = []
         queueOrderOwner = fromPlaylistId
       }
-      // 自己挑歌 = 重新洗一轮随机顺序；next/prev 内部推进时（keepQueue=true）不动它
-      if (!keepQueue && playMode === 'shuffle') {
+      // 用户自己挑歌 = 重新洗一轮随机顺序；next/prev 内部推进时不动它
+      if (!auto && playMode === 'shuffle') {
         rebuildShuffleSeqKeepHistory(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
       }
-      loopOnePath = loopOne ? item.path : null
+      loopOnePath = loop ? item.path : null
       const prev = currentPath
       currentPath = item.path
       selectedPath = item.path
@@ -2803,24 +2923,16 @@
     function ensurePlayingVisible () {
       if (!currentPath) return
       if (playingPlaylistId !== currentPlaylistId) return
-      const songs = currentSongs()
-      const idx = songs.findIndex(it => it.path === currentPath)
-      if (idx < 0) return
+      const hit = visibleInList(currentPath)
+      if (!hit || hit.visible) return
+      // 走的方向和 locate 一致：目标在下面就从下往上涌，在上面就从上往下压
       const scroller = document.querySelector('.list-scroll')
-      if (!scroller) return
-      const row = listEl.querySelectorAll('.row')[idx]
-      if (!row) return
-      // 用真实 DOM 位置判断，不要用「行号 × 固定行高」：
-      // playing 行是 76px 不是 54px；而且第一行会被 sticky 表头压住一截，估算法会误判成「在视野外」。
       const scRect = scroller.getBoundingClientRect()
-      const rRect = row.getBoundingClientRect()
-      const headH = listEl.querySelector('.head')?.offsetHeight || 0
-      const top = rRect.top - scRect.top
-      const bottom = rRect.bottom - scRect.top
-      if (top >= headH && bottom <= scRect.height) return
+      const rRect = hit.row.getBoundingClientRect()
+      const direction = rRect.top < scRect.top ? 'down' : 'up'
       // 列表模式贴第一行（顺着往下看的语义）；随机模式是跳着播的，
       // 贴边不够醒目，用「定位」那套居中，像被带到那首歌面前。
-      flipScrollTo({ focusPath: currentPath, align: playMode === 'shuffle' ? 'center' : 'top' })
+      flipScrollTo({ focusPath: currentPath, align: playMode === 'shuffle' ? 'center' : 'top', direction })
     }
 
     function randomIndexExcluding (list, excludePath) {
@@ -2880,9 +2992,10 @@
       while (nextQueue.length) {
         const path = nextQueue.shift()
         const item = libraryItems.find(it => it.path === path)
-        if (item) { play(item, playingPlaylistId, false, true); return }
+        if (item) { play(item, playingPlaylistId, { auto: true }); return }
       }
-      const songs = songsOf(getPlaylist(playingPlaylistId))
+      const pl = getPlaylist(playingPlaylistId)
+      const songs = songsOf(pl)
       if (!songs.length) return
       // 插队队列走完了：接回插队前那首歌的下一首，而不是最后一首插队歌的下一首
       let resumeAt = -2
@@ -2912,11 +3025,11 @@
         }
         const p = shuffleSeq[shufflePos]
         const item = songs.find(s => s.path === p) || libraryItems.find(s => s.path === p)
-        if (item) play(item, playingPlaylistId, false, true)
+        if (item) play(item, playingPlaylistId, { auto: true })
         return
       }
       // 列表模式按「队列自己的顺序」走，不是歌单顺序
-      ensureQueueOrder(songs)
+      ensureQueueOrder(pl)
       let idx
       if (resumeAt >= 0 && songs[resumeAt]) idx = queueOrder.indexOf(songs[resumeAt].path)
       else idx = queueOrder.indexOf(currentPath)
@@ -2929,34 +3042,35 @@
         guard++
       }
       const nextItem = songs.find(s => s.path === queueOrder[nextIdx])
-      if (nextItem) play(nextItem, playingPlaylistId)
+      if (nextItem) play(nextItem, playingPlaylistId, { auto: true })
     }
 
     function prev () {
-      const songs = songsOf(getPlaylist(playingPlaylistId))
+      const pl = getPlaylist(playingPlaylistId)
+      const songs = songsOf(pl)
       if (!songs.length) return
       if (playMode === 'shuffle') {
         ensureShuffleSeq(songs)
         shufflePos = Math.max(0, shufflePos - 1)
         const p = shuffleSeq[shufflePos]
         const item = songs.find(s => s.path === p) || libraryItems.find(s => s.path === p)
-        if (item) play(item, playingPlaylistId, false, true)
+        if (item) play(item, playingPlaylistId, { auto: true })
         return
       }
-      ensureQueueOrder(songs)
+      ensureQueueOrder(pl)
       let idx = queueOrder.indexOf(currentPath)
       if (idx < 0) {
         // 当前正播的是插队歌（不在这个歌单里）：退回插队前那一首
         const anchorAt = queueAnchor ? queueOrder.indexOf(queueAnchor) : -1
         if (anchorAt >= 0) {
           const it = songs.find(s => s.path === queueOrder[anchorAt])
-          if (it) play(it, playingPlaylistId)
+          if (it) play(it, playingPlaylistId, { auto: true })
           return
         }
       }
       const prevPath = queueOrder[idx <= 0 ? queueOrder.length - 1 : idx - 1]
       const prevItem = songs.find(s => s.path === prevPath)
-      if (prevItem) play(prevItem, playingPlaylistId)
+      if (prevItem) play(prevItem, playingPlaylistId, { auto: true })
     }
 
     /* ---------- 弹窗 ---------- */
@@ -3015,10 +3129,10 @@
           513 行的渲染成本从 ~380ms 降到 ~70ms。
        范围取「可见区上下各扩 6 行」：切换时如果顺手滚了滚轮，滚到的那几行也已经
        在动画范围里，不会露出没翻过的内容。 */
-    const FLIP_OUT_MS = 60       // 单行压扁的时长（原 55，偏快，看不出逐行感）
-    const FLIP_IN_MS = 60        // 单行展开的时长
-    const FLIP_STAGGER = 8       // 相邻行的错峰，逐行感就靠这个
-    const FLIP_BUFFER_ROWS = 6
+    const FLIP_OUT_MS = 80       // 单行翻倒的时长
+    const FLIP_IN_MS = 80        // 单行翻进来的时长
+    const FLIP_STAGGER = 36      // 相邻行错峰；波前宽度 ≈ 单行时长 / 这个值
+    const FLIP_BUFFER_ROWS = 2   // 可见区上下各多带两行
     const FLIP_ROW_H = 54
 
     /* 当前可见区上下各扩 6 行的 .row —— 这才是真正参与动画的元素 */
@@ -3050,12 +3164,13 @@
       document.body.appendChild(overlay)
       try {
         /* 1. 把可见行克隆到浮层，作为「翻出」的替身。
-           原列表因此可以立刻换内容、开始翻入 —— 翻出与翻入并行，不再等压扁完再展开。 */
+           克隆行走 animation（不是 transition），插进来就能直接播，
+           不依赖「变化前」的样式。 */
         const outRows = flipTargetRows()
         const clones = outRows.map((r, i) => {
           const rect = r.getBoundingClientRect()
           const c = r.cloneNode(true)
-          c.classList.remove('flip-out', 'flip-hidden', 'flip-in')
+          c.classList.remove('flip-out', 'flip-in')
           c.style.cssText = [
             'position:fixed',
             `left:${rect.left}px`,
@@ -3067,35 +3182,54 @@
             `background:${getComputedStyle(r).backgroundColor}`,
             'content-visibility:visible'
           ].join(';')
-          c.style.transitionDelay = `${i * FLIP_STAGGER}ms`
+          // 外层 .flip-overlay .row.flip-out 用了 !important，内联普通声明会被它重置成 0s，
+          // 所以这里必须也是 important，错峰才生效
+          c.style.setProperty('animation-delay', `${i * FLIP_STAGGER}ms`, 'important')
           overlay.appendChild(c)
           return c
         })
 
-        // 2. 替身开始压扁（不等待）
+        // 2. 替身开始翻倒（不等待）
         clones.forEach(c => c.classList.add('flip-out'))
 
-        // 3. 立刻换内容并开始翻入，和压扁重叠
+        // 3. 立刻换内容；新行等翻出走到它那一拍再翻入 —— 同一位置先翻走、再翻来
         currentPlaylistId = id
         renderMain()
 
-        if (opts && opts.focusPath) {
-          const idx = currentSongs().findIndex(it => it.path === opts.focusPath)
-          const scroller = document.querySelector('.list-scroll')
-          if (idx >= 0 && scroller) {
-            scroller.scrollTop = Math.max(0, idx * FLIP_ROW_H - scroller.clientHeight / 2 + FLIP_ROW_H / 2)
+        /* 翻入之前先把滚动位置对准，翻进来看到的就是目标位置。
+           搜索跳转优先（focusPath，固定居中）；否则跟随正在播放的那首：
+           列表模式贴第一行，随机 / 单曲居中；目标歌单里没有它就回到最顶上。 */
+        const scroller = document.querySelector('.list-scroll')
+        if (scroller) {
+          const focus = (opts && opts.focusPath) || currentPath
+          const songs = currentSongs()
+          const idx = focus ? songs.findIndex(it => it.path === focus) : -1
+          let align = 'center'
+          if (!(opts && opts.focusPath)) align = playMode === 'list' ? 'top' : 'center'
+          if (idx >= 0) {
+            const row = listEl.querySelectorAll('.row')[idx]
+            if (row) {
+              const scRect = scroller.getBoundingClientRect()
+              const rRect = row.getBoundingClientRect()
+              const rel = rRect.top - scRect.top
+              const headH = listEl.querySelector('.head')?.offsetHeight || 0
+              scroller.scrollTop = Math.max(0, scroller.scrollTop + rel -
+                (align === 'top' ? headH : scroller.clientHeight / 2 - rRect.height / 2))
+            }
+          } else {
+            scroller.scrollTop = 0
           }
         }
 
         const inRows = flipTargetRows()
         inRows.forEach((r, i) => {
-          r.style.animationDelay = `${20 + (inRows.length - 1 - i) * FLIP_STAGGER}ms`
+          r.style.animationDelay = `${FLIP_OUT_MS + i * FLIP_STAGGER}ms`
           r.classList.add('flip-in')
         })
 
         // 4. 等两段里较长的那段跑完
         const outTotal = flipTotalMs(outRows.length, FLIP_OUT_MS)
-        const inTotal = 20 + flipTotalMs(inRows.length, FLIP_IN_MS)
+        const inTotal = FLIP_OUT_MS + flipTotalMs(inRows.length, FLIP_IN_MS)
         await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
 
         inRows.forEach(r => {
@@ -3103,12 +3237,8 @@
           r.style.animationDelay = ''
         })
 
-        // 5. 翻完之后淡亮目标那一行
-        if (opts && opts.focusPath) {
-          const idx = currentSongs().findIndex(it => it.path === opts.focusPath)
-          const row = idx >= 0 ? listEl.querySelectorAll('.row')[idx] : null
-          if (row) flashRow(row)
-        }
+        // 5. 翻完之后给目标那一行 5 秒淡隐（和单击歌曲同一个效果，不再是闪一下）
+        if (opts && opts.focusPath) setSelected(opts.focusPath)
       } finally {
         overlay.remove()
         listFlipping = false
@@ -3118,7 +3248,7 @@
     /* 可见区「翻一下再换位置」：和切歌单同一套视觉，只是内容不变、只换视口。
        用途：定位到正在播放、回到顶部、定位到未分组、播放跟随、播放列表定位。
        翻出从上往下压扁，翻入从下往上展开 —— 和切歌单保持一致。 */
-    async function flipScrollTo ({ top = null, focusPath = null, align = 'center' } = {}) {
+    async function flipScrollTo ({ top = null, focusPath = null, align = 'center', direction = 'down' } = {}) {
       if (listFlipping) return
       const scroller = document.querySelector('.list-scroll')
       if (!scroller) return
@@ -3148,33 +3278,57 @@
       allRows.forEach((r, i) => { r.style.transition = savedTransitions[i] || '' })
 
       listFlipping = true
+      const overlay = document.createElement('div')
+      overlay.className = 'flip-overlay'
+      document.body.appendChild(overlay)
       try {
+        /* 1. 克隆当前可见行当「翻出」的替身 —— 和切歌单同一套做法。
+           这样改滚动之后旧内容还在浮层上继续翻倒，新位置的行立刻开始翻入，
+           不用「等整片翻完再滚」，中间也就没有那段空白。 */
         const outRows = flipTargetRows()
-        outRows.forEach((r, i) => {
-          r.style.transitionDelay = `${i * FLIP_STAGGER}ms`
-          r.classList.add('flip-out')
+        const clones = outRows.map((r, i) => {
+          const rect = r.getBoundingClientRect()
+          const c = r.cloneNode(true)
+          c.classList.remove('flip-out', 'flip-in')
+          c.style.cssText = [
+            'position:fixed',
+            `left:${rect.left}px`,
+            `top:${rect.top}px`,
+            `width:${rect.width}px`,
+            `height:${rect.height}px`,
+            'margin:0',
+            'pointer-events:none',
+            `background:${getComputedStyle(r).backgroundColor}`,
+            'content-visibility:visible'
+          ].join(';')
+          const step = direction === 'up' ? outRows.length - 1 - i : i
+          c.style.setProperty('animation-delay', `${step * FLIP_STAGGER}ms`, 'important')
+          overlay.appendChild(c)
+          return c
         })
-        await new Promise(r => setTimeout(r, flipTotalMs(outRows.length, FLIP_OUT_MS)))
-        outRows.forEach(r => {
-          r.classList.remove('flip-out')
-          r.style.transitionDelay = ''
-        })
+        clones.forEach(c => c.classList.add('flip-out'))
 
+        // 2. 立刻换视口
         if (desiredTop !== null) scroller.scrollTop = Math.max(0, desiredTop)
 
+        // 3. 新可见行同时开始翻入，波的方向和目标一致
         const inRows = flipTargetRows()
-        if (inRows.length) {
-          inRows.forEach((r, i) => {
-            r.style.animationDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
-            r.classList.add('flip-in')
-          })
-          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS) + 20))
-          inRows.forEach(r => {
-            r.classList.remove('flip-in')
-            r.style.animationDelay = ''
-          })
-        }
+        inRows.forEach((r, i) => {
+          const step = direction === 'up' ? inRows.length - 1 - i : i
+          r.style.animationDelay = `${step * FLIP_STAGGER}ms`
+          r.classList.add('flip-in')
+        })
+
+        const outTotal = flipTotalMs(outRows.length, FLIP_OUT_MS)
+        const inTotal = flipTotalMs(inRows.length, FLIP_IN_MS)
+        await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
+
+        inRows.forEach(r => {
+          r.classList.remove('flip-in')
+          r.style.animationDelay = ''
+        })
       } finally {
+        overlay.remove()
         listFlipping = false
       }
     }
@@ -3183,7 +3337,7 @@
     async function createPlaylist () {
       const name = await openPrompt({ title: '创建歌单', placeholder: '歌单名称' })
       if (!name) return
-      playlists.push({ id: uid(), name, songs: [], pinned: [], added: [], sort: 'added' })
+      playlists.push({ id: uid(), name, songs: [], added: [], sort: 'added', manualOrder: [] })
       await savePlaylists()
       renderAll()
     }
@@ -3295,12 +3449,6 @@
     function showSongMenu (path, btn) {
       hideAllMenus()
       menuSongPath = path
-      const pl = getPlaylist(currentPlaylistId)
-      const topItem = songMoreMenu.querySelector('[data-act="top"]')
-      if (topItem) {
-        topItem.style.display = (pl && pl.isDefault) ? 'none' : ''
-        topItem.textContent = (pl && pl.pinned.includes(path)) ? '取消置顶' : '置顶'
-      }
       const rect = btn.getBoundingClientRect()
       placeMenu(songMoreMenu, rect.right - 150, rect.bottom + 6)
     }
@@ -3315,8 +3463,8 @@
       })
       if (!ok) return
       pl.songs = pl.songs.filter(p => p !== path)
-      pl.pinned = pl.pinned.filter(p => p !== path)
       pl.added = pl.added.filter(p => p !== path)
+      syncOrder(pl)
       await savePlaylists()
       renderMain()
     }
@@ -3400,25 +3548,87 @@
           <div class="pk-group-head">
             <span class="pk-arrow">▶</span>
             <span class="pk-name">${escapeHtml(pl.name)}</span>
-            <span class="pk-count">${songs.length}</span>
             <button class="pk-locate" data-id="${pl.id}" title="定位到正在播放">◎</button>
+            <span class="pk-count">${songs.length}</span>
           </div>
           <div class="pk-songs"><div class="pk-songs-inner">${open ? pkSongsHtml(songs) : ''}</div></div>
         </div>`
       }).join('')
     }
 
-    /* 卡片里定位到正在播放：展开那个歌单，滚到那首歌并让它加高。
+    /* 卡片里定位到正在播放：展开那个歌单，翻开过去并让那首歌加高。
        卡片只列「本歌单还没收录的歌」，所以正在播的那首如果已经在本歌单里，这里找不到，直接不作声。 */
-    function locateInPickerGroup (id) {
+    async function locateInPickerGroup (id) {
       if (!currentPath) return
       const g = pickerBody.querySelector(`.pk-group[data-id="${id}"]`)
       if (!g) return
-      if (!g.classList.contains('open')) togglePickerGroup(id)
+      if (!g.classList.contains('open')) {
+        togglePickerGroup(id)
+        // 等展开的高度动画走完，否则定位的翻牌会和展开撞在一起
+        await new Promise(r => setTimeout(r, 260))
+      }
       const row = [...g.querySelectorAll('.pk-song')].find(el => el.dataset.path === currentPath)
       if (!row) return
-      row.scrollIntoView({ block: 'center', behavior: 'smooth' })
       setPickerActive(currentPath)
+      flipPickerTo(row)
+    }
+
+    /* 卡片里的「定位」：和主列表一条思路 ——
+       可见行克隆到浮层上翻走，原容器立刻滚到目标，新可见行同时翻入。
+       两段并行，中间就不会空一拍。 */
+    async function flipPickerTo (row) {
+      const bodyRect = pickerBody.getBoundingClientRect()
+      const visibleRows = () => [...pickerBody.querySelectorAll('.pk-song')].filter(el => {
+        const r = el.getBoundingClientRect()
+        return r.bottom > bodyRect.top && r.top < bodyRect.bottom
+      })
+
+      const overlay = document.createElement('div')
+      overlay.className = 'flip-overlay'
+      // picker 面板自己是 z-index: 6，浮层要压过它才看得见
+      overlay.style.zIndex = '60'
+      document.body.appendChild(overlay)
+      try {
+        const out = visibleRows()
+        const clones = out.map((el, i) => {
+          const rect = el.getBoundingClientRect()
+          const c = el.cloneNode(true)
+          c.classList.remove('pk-flip-in', 'pk-flip-out')
+          c.style.cssText = [
+            'position:fixed',
+            `left:${rect.left}px`,
+            `top:${rect.top}px`,
+            `width:${rect.width}px`,
+            `height:${rect.height}px`,
+            'margin:0',
+            'border-radius:8px',
+            'pointer-events:none',
+            'background:var(--panel-card)',
+            'content-visibility:visible'
+          ].join(';')
+          c.style.setProperty('animation-delay', `${i * PK_FLIP_STAGGER}ms`, 'important')
+          overlay.appendChild(c)
+          return c
+        })
+        clones.forEach(c => c.classList.add('pk-flip-out'))
+
+        // 翻出的同时立刻滚 —— 不等它翻完
+        row.scrollIntoView({ block: 'center' })
+
+        const inn = visibleRows()
+        inn.forEach((el, i) => {
+          el.style.animationDelay = `${i * PK_FLIP_STAGGER}ms`
+          el.classList.add('pk-flip-in')
+        })
+
+        const outTotal = 80 + PK_FLIP_STAGGER * Math.max(0, out.length - 1)
+        const inTotal = 80 + PK_FLIP_STAGGER * Math.max(0, inn.length - 1)
+        await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
+
+        inn.forEach(el => { el.classList.remove('pk-flip-in'); el.style.animationDelay = '' })
+      } finally {
+        overlay.remove()
+      }
     }
 
     function togglePickerGroup (id) {
@@ -3441,7 +3651,7 @@
     /* 展开后让歌曲逐行翻进来。
        只做前 24 行：卡片里一个歌单可能有几百首，全做既慢也看不出来。 */
     const PK_FLIP_MAX = 24
-    const PK_FLIP_STAGGER = 22
+    const PK_FLIP_STAGGER = 24
 
     function flipPickerSongs (g) {
       const rows = [...g.querySelectorAll('.pk-song')].slice(0, PK_FLIP_MAX)
@@ -3455,7 +3665,7 @@
           r.classList.remove('pk-flip-in')
           r.style.animationDelay = ''
         })
-      }, 60 + PK_FLIP_STAGGER * rows.length + 80)
+      }, 80 + PK_FLIP_STAGGER * rows.length + 80)
     }
 
     function openPicker () {
@@ -3503,8 +3713,9 @@
 
       if (pickerActivePath === path) pickerActivePath = null
       freshPaths.add(path)
-      cur.songs.push(path)
       if (!cur.added.includes(path)) cur.added.push(path)
+      insertByRule(cur, path)
+      syncOrder(cur)
       pickerDirty = true
       savePlaylists()
 
@@ -3603,8 +3814,8 @@
           isDefault: !!p.isDefault,
           kind: p.kind || (p.isDefault ? 'library' : ''),
           songs: p.songs || [],
-          pinned: p.pinned || [],
           added: p.added || [],
+          manualOrder: p.manualOrder || [],
           sort: p.sort || 'added',
           lastPlayed: p.lastPlayed || null
         })),
@@ -3774,7 +3985,7 @@
       hideAllMenus()
       if (queueMenu.classList.contains('show') &&
           !e.target.closest('#queueMenu') && !e.target.closest('#queueBtn')) {
-        queueMenu.classList.remove('show')
+        closeQueueMenu()
       }
       if (batchStage && !e.target.closest('#list')) exitBatch()
       if (openActsPath && !e.target.closest('.row')) setActsOpen(null)
@@ -3901,16 +4112,22 @@
       listEl.querySelectorAll('.row').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
       if (!pl || pl.isDefault || !targetPath || targetPath === moving) return
 
-      const from = pl.songs.indexOf(moving)
+      const order = orderOf(pl)
+      const from = order.indexOf(moving)
       if (from < 0) return
-      pl.songs.splice(from, 1)
-      const to = pl.songs.indexOf(targetPath)
-      const at = to < 0 ? pl.songs.length : to + (after ? 1 : 0)
-      pl.songs.splice(at, 0, moving)
-      // 手动拖动 = 自动置顶 + 位置锁定（第 30 条）
-      if (!pl.pinned.includes(moving)) pl.pinned.push(moving)
-
-      await savePlaylists()
+      pushSortUndo(pl)
+      order.splice(from, 1)
+      const to = order.indexOf(targetPath)
+      const at = to < 0 ? order.length : to + (after ? 1 : 0)
+      order.splice(at, 0, moving)
+      // 手动拖拽只改会话顺序，不动 pl.songs（规则排序的结果）；
+      // 但把结果写进 manualOrder —— 重启后「上次启动的排序」靠它回来。
+      pl.manualOrder = order.slice()
+      sortMode.set(pl.id, 'manual')
+      syncQueueToOrder(pl)
+      // 队列开着的话，让里面的行滑到新位置，而不是等重开才看到
+      reorderQueueAnimated()
+      savePlaylists()
       renderMain()
     })
 
@@ -3959,17 +4176,30 @@
     }
 
     /* 队列自己的顺序（只在列表模式下用）。
-       初次从歌单顺序复制一份，之后拖拽只改这份副本 —— 歌单本身完全不动。
+       起点是歌单的「当前顺序」（会话顺序），之后队列里拖拽只改这份副本。
        歌单增删歌时在这里增量对齐：删掉的移出队列，新增的接到末尾。
        queueOrderOwner 记住它属于哪个歌单，换歌单就整份重建。 */
     let queueOrder = []
     let queueOrderOwner = null
 
-    function ensureQueueOrder (songs) {
+    function ensureQueueOrder (pl) {
+      const songs = songsOf(pl)
       const valid = new Set(songs.map(s => s.path))
+      if (!queueOrder.length) {
+        // 起点用「当前列表实际显示的顺序」，不要用 orderOf：
+        // 曲库的 pl.songs 是空数组（歌在 libraryItems 里），orderOf 会返回空，队列就空了。
+        queueOrder = songs.map(s => s.path)
+        return
+      }
       queueOrder = queueOrder.filter(p => valid.has(p))
       const known = new Set(queueOrder)
       songs.forEach(s => { if (!known.has(s.path)) queueOrder.push(s.path) })
+    }
+
+    /* 主列表手动拖拽之后，队列跟上 —— 只在队列确实属于这个歌单时。 */
+    function syncQueueToOrder (pl) {
+      if (queueOrderOwner !== pl.id) return
+      queueOrder = songsOf(pl).map(s => s.path)
     }
 
     /* 列出当前「播放来源歌单」的歌曲，正在播的那首高亮。
@@ -3991,7 +4221,7 @@
         list = ordered.length === songs.length ? ordered : songs
       } else {
         // 列表模式：显示队列自己的顺序，不是歌单顺序
-        ensureQueueOrder(songs)
+        ensureQueueOrder(pl)
         const byPath = new Map(songs.map(s => [s.path, s]))
         list = queueOrder.map(p => byPath.get(p)).filter(Boolean)
       }
@@ -4003,6 +4233,53 @@
           <span class="qi-name">${escapeHtml(it.name)}</span>
           <span class="qi-artist">${escapeHtml(it.artist || '')}</span>
         </div>`).join('')
+    }
+
+    /* 主列表拖拽之后，队列里的行平滑滑到新位置（FLIP）。
+       先量旧位置，重建后按差值反向位移，下一帧过渡归零。
+       队列没开就不用做 —— 打开时 renderQueue 本来就会按新顺序画。 */
+    function reorderQueueAnimated () {
+      if (!queueMenu.classList.contains('show')) return
+      const rowsBefore = [...queueList.querySelectorAll('.queue-item')]
+      if (!rowsBefore.length) return
+
+      const before = new Map()
+      rowsBefore.forEach(el => before.set(el.dataset.path, el.getBoundingClientRect().top))
+      const keepSel = queueSelPath
+      const scrollTop = queueList.scrollTop
+
+      closeQueueActs()
+      renderQueue()
+      queueList.scrollTop = scrollTop
+
+      if (keepSel) {
+        const again = [...queueList.querySelectorAll('.queue-item')].find(el => el.dataset.path === keepSel)
+        if (again) again.classList.add('sel')
+      }
+
+      const rows = [...queueList.querySelectorAll('.queue-item')]
+      const moved = []
+      rows.forEach(el => {
+        const oldTop = before.get(el.dataset.path)
+        if (oldTop == null) return
+        const dy = oldTop - el.getBoundingClientRect().top
+        if (Math.abs(dy) < 1) return
+        el.style.transition = 'none'
+        el.style.transform = `translateY(${dy}px)`
+        moved.push(el)
+      })
+      if (!moved.length) return
+
+      void queueList.offsetHeight
+      requestAnimationFrame(() => {
+        moved.forEach(el => {
+          el.style.transition = 'transform 200ms cubic-bezier(.4, .1, .2, 1)'
+          el.style.transform = ''
+        })
+        setTimeout(() => {
+          moved.forEach(el => { el.style.transition = '' })
+        }, 240)
+      })
     }
 
     /* 切歌时同步队列里的「正在播放」高亮。
@@ -4018,28 +4295,70 @@
       })
     }
 
-    queueBtn.onclick = e => {
-      // 这里原本有 e.stopPropagation()，它把事件整个掐住，document 上
-      // 「点外部收歌曲菜单」的监听收不到 —— 表现就是「点 ☰ 时旧菜单不消失，
-      // 而底栏其他按钮都正常」。去掉它即可：document 里那条收播放列表的监听
-      // 本来就把 #queueBtn 排除在外，不会自己收自己。
-      const show = !queueMenu.classList.contains('show')
-      queueMenu.classList.toggle('show', show)
-      if (!show) { closeQueueActs(); return }
+    /* 打开：面板从一条线向上展开 */
+    function openQueueMenu () {
+      queueMenu.classList.remove('closing')
+      queueMenu.classList.add('show')
       renderQueue()
       const cur = queueList.querySelector('.queue-item.playing')
       if (cur) cur.scrollIntoView({ block: 'center' })
     }
 
+    /* 收起：面板压成一条线，线缩成一个点，点消失（打开的反向） */
+    let queueCloseTimer = null
+    function closeQueueMenu () {
+      if (!queueMenu.classList.contains('show')) return
+      closeQueueActs()
+      queueMenu.classList.remove('show')
+      queueMenu.classList.add('closing')
+      clearTimeout(queueCloseTimer)
+      queueCloseTimer = setTimeout(() => {
+        queueMenu.classList.remove('closing')
+      }, 380)
+    }
+
+    queueBtn.onclick = e => {
+      // 这里原本有 e.stopPropagation()，它把事件整个掐住，document 上
+      // 「点外部收歌曲菜单」的监听收不到 —— 表现就是「点 ☰ 时旧菜单不消失，
+      // 而底栏其他按钮都正常」。去掉它即可：document 里那条收播放列表的监听
+      // 本来就把 #queueBtn 排除在外，不会自己收自己。
+      if (queueMenu.classList.contains('closing')) openQueueMenu()
+      else if (queueMenu.classList.contains('show')) closeQueueMenu()
+      else openQueueMenu()
+    }
+
+    /* 队列里的「单击淡隐」：同一时刻只有一行，4 秒起渐隐，5 秒归零。
+       和主列表的 setSelected 是同一套节奏。 */
+    let queueSelFade = null
+    let queueSelClear = null
+    let queueSelPath = null
+    function setQueueSelected (path) {
+      clearTimeout(queueSelFade)
+      clearTimeout(queueSelClear)
+      queueSelPath = path
+      queueList.querySelectorAll('.queue-item').forEach(el => {
+        el.classList.toggle('sel', el.dataset.path === path)
+        el.classList.remove('fading')
+      })
+      if (!path) return
+      queueSelFade = setTimeout(() => {
+        queueList.querySelectorAll('.queue-item.sel').forEach(el => el.classList.add('fading'))
+      }, 4000)
+      queueSelClear = setTimeout(() => {
+        queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('sel', 'fading'))
+        queueSelPath = null
+      }, 5000)
+    }
+
     /* 单击只选中，不切歌 —— 手一滑就把正在播的换掉太容易误触。
-       双击才播放 / 暂停；播完也不收面板，用户还要接着看队列。 */
+       双击才播放 / 暂停；播完也不收面板，用户还要接着看队列。
+       队列里点任意处都先收回已展开的歌曲菜单，和「点外部收回」同一个规矩。 */
     queueList.onclick = e => {
       if (e.target.closest('.queue-acts')) return
-      closeQueueActs()
+      if (queueActsPath) closeQueueActs()
       const row = e.target.closest('.queue-item')
       if (!row) return
-      queueList.querySelectorAll('.queue-item.sel').forEach(el => el.classList.remove('sel'))
-      row.classList.add('sel')
+      setQueueSelected(row.dataset.path)
     }
 
     queueList.ondblclick = e => {
@@ -4092,6 +4411,9 @@
       const row = e.target.closest('.queue-item')
       if (!row) return
       e.preventDefault()
+      // 再右键同一首 → 收回；右键别的 → 换过去（openQueueActs 开头会先收旧的），
+      // 这样「A 切到 B」和以前一样顺，不会变成先收再点一次才开。
+      if (queueActsPath === row.dataset.path) { closeQueueActs(); return }
       openQueueActs(row.dataset.path)
     })
 
@@ -4178,7 +4500,7 @@
       }
       else if (act === 'loop') {
         const it = libraryItems.find(x => x.path === path)
-        if (it) play(it, playingPlaylistId, true)
+        if (it) play(it, playingPlaylistId, { loop: true })
       } else if (act === 'skip') {
         toggleSkip(path)
       }
@@ -4232,8 +4554,8 @@
       queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
       if (!pl || pl.isDefault || !targetPath || targetPath === moving) return
 
-      // 只改队列自己的顺序：歌单顺序和置顶都不动
-      ensureQueueOrder(songsOf(pl))
+      // 只改队列自己的顺序：歌单顺序完全不动
+      ensureQueueOrder(pl)
       const from = queueOrder.indexOf(moving)
       if (from < 0) return
       queueOrder.splice(from, 1)
@@ -4294,8 +4616,7 @@
     document.addEventListener('click', e => {
       if (!queueMenu.classList.contains('show')) return
       if (e.target.closest('#queueMenu') || e.target.closest('#queueBtn')) return
-      queueMenu.classList.remove('show')
-      closeQueueActs()
+      closeQueueMenu()
     })
 
     modeBtn.onclick = e => {
@@ -4434,12 +4755,11 @@
       const act = item.dataset.act
       const path = menuSongPath
       songMoreMenu.classList.remove('show')
-      if (act === 'top') await togglePin(path)
-      else if (act === 'skip') toggleSkip(path)
+      if (act === 'skip') toggleSkip(path)
       else if (act === 'next') enqueueNext(path)
       else if (act === 'loop') {
         const it = libraryItems.find(x => x.path === path)
-        if (it) play(it, currentPlaylistId, true)
+        if (it) play(it, currentPlaylistId, { loop: true })
       }
     })
 
@@ -4453,13 +4773,14 @@
         const allIn = addToPaths.every(x => pl.songs.includes(x))
         if (allIn) {
           pl.songs = pl.songs.filter(x => !addToPaths.includes(x))
-          pl.pinned = (pl.pinned || []).filter(x => !addToPaths.includes(x))
           pl.added = (pl.added || []).filter(x => !addToPaths.includes(x))
+          syncOrder(pl)
         } else {
           addToPaths.forEach(path => {
-            if (!pl.songs.includes(path)) pl.songs.push(path)
             if (!pl.added.includes(path)) pl.added.push(path)
+            insertByRule(pl, path)
           })
+          syncOrder(pl)
         }
         await savePlaylists()
         renderMain()
@@ -4533,6 +4854,17 @@
 
     sortBtn.onclick = e => {
       e.stopPropagation()
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      const stack = sortHistory.get(pl.id)
+      const undo = sortMenu.querySelector('[data-sort="undo"]')
+      if (undo) undo.classList.toggle('disabled', !(stack && stack.length))
+      const startup = sortMenu.querySelector('[data-sort="startup"]')
+      if (startup) startup.classList.toggle('disabled', !(pl.manualOrder && pl.manualOrder.length))
+      const mode = sortMode.get(pl.id) || pl.sort
+      sortMenu.querySelectorAll('.menu-item').forEach(el => {
+        el.classList.toggle('active', el.dataset.sort === mode)
+      })
       sortMenu.classList.toggle('show')
     }
 
@@ -4541,13 +4873,52 @@
       if (!item) return
       const pl = getPlaylist(currentPlaylistId)
       if (!pl || pl.isDefault) return
-      pl.sort = item.dataset.sort
-      sortBtn.textContent = item.textContent
+      const kind = item.dataset.sort
       sortMenu.classList.remove('show')
+
+      // 撤销刚刚排序
+      if (kind === 'undo') {
+        undoSort(pl)
+        return
+      }
+
+      // 上次启动的排序：回到上次退出前手动拖拽的那套顺序
+      if (kind === 'startup') {
+        const saved = pl.manualOrder
+        if (!saved || !saved.length) return
+        pushSortUndo(pl)
+        sessionOrder.set(pl.id, alignOrder(pl, saved))
+        sortMode.set(pl.id, 'startup')
+        syncQueueToOrder(pl)
+        renderMain()
+        return
+      }
+
+      // 按名称 / 按时间：已经在这个规则上就什么都不做
+      const curMode = sortMode.get(pl.id) || pl.sort
+      if (curMode === kind) return
+      pushSortUndo(pl)
+      pl.sort = kind
+      sortMode.set(pl.id, kind)
       applySort(pl)
+      sessionOrder.delete(pl.id)
+      syncQueueToOrder(pl)
       await savePlaylists()
       renderAll()
     }
+
+    /* Ctrl+Z：撤销上一次排序，和菜单里的「撤销刚刚排序」共用一条栈。
+       输入框里不拦，交给浏览器撤销输入。 */
+    document.addEventListener('keydown', e => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey) return
+      if (String(e.key).toLowerCase() !== 'z') return
+      const t = e.target
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      if (!undoSort(pl)) return
+      e.preventDefault()
+    })
 
     addSongBtn.onclick = e => {
       e.stopPropagation()
@@ -4565,9 +4936,9 @@
           isDefault: !!p.isDefault,
           kind: p.kind || (p.isDefault ? 'library' : ''),
           songs: Array.isArray(p.songs) ? p.songs : [],
-          pinned: Array.isArray(p.pinned) ? p.pinned : [],
           added: Array.isArray(p.added) ? p.added : (Array.isArray(p.songs) ? p.songs.slice() : []),
           sort: p.sort || 'added',
+          manualOrder: Array.isArray(p.manualOrder) ? p.manualOrder : [],
           lastPlayed: p.lastPlayed || null
         }))
       }
