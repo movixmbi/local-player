@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { background: #d9d6d0; }
+  body { padding: 32px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 256px); gap: 32px; }
+  .cell { width: 256px; height: 256px; }
+  svg { display: block; width: 256px; height: 256px; }
+  .clef { font-family: "Segoe UI Symbol", "Segoe UI Historic", "Cambria Math", serif; }
+</style>
+</head>
+<body>
+<div class="grid">
+
+  <!-- A 土黄 + 深棕 -->
+  <div class="cell">
+    <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#eec489"/><stop offset="1" stop-color="#d8a254"/>
+      </linearGradient></defs>
+      <rect width="256" height="256" rx="58" fill="url(#a)"/>
+      <text class="clef" x="128" y="200" font-size="215" text-anchor="middle" fill="#553a12">&#x1D11E;</text>
+    </svg>
+  </div>
+
+  <!-- B 土黄 + 暖白 -->
+  <div class="cell">
+    <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#eec489"/><stop offset="1" stop-color="#d8a254"/>
+      </linearGradient></defs>
+      <rect width="256" height="256" rx="58" fill="url(#b)"/>
+      <text class="clef" x="128" y="200" font-size="215" text-anchor="middle" fill="#fffaf2">&#x1D11E;</text>
+    </svg>
+  </div>
+
+  <!-- C 墨绿 + 土黄 -->
+  <div class="cell">
+    <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="c" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#52633b"/><stop offset="1" stop-color="#33401f"/>
+      </linearGradient></defs>
+      <rect width="256" height="256" rx="58" fill="url(#c)"/>
+      <text class="clef" x="128" y="200" font-size="215" text-anchor="middle" fill="#eec287">&#x1D11E;</text>
+    </svg>
+  </div>
+
+  <!-- D 深棕 + 土黄 -->
+  <div class="cell">
+    <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="d" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#61461f"/><stop offset="1" stop-color="#3a2811"/>
+      </linearGradient></defs>
+      <rect width="256" height="256" rx="58" fill="url(#d)"/>
+      <text class="clef" x="128" y="200" font-size="215" text-anchor="middle" fill="#eec287">&#x1D11E;</text>
+    </svg>
+  </div>
+
+</div>
+</body>
+</html>

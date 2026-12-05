@@ -1,0 +1,5 @@
+# 不做任何换行符转换：按原样存储，保证工作区文件与仓库内容逐字节一致。
+# 本项目文件换行符本来就不统一（index.html 是 CRLF，main.js/preload.js/package.json 是 LF），
+# 而系统 git 配置是 core.autocrlf=true。不加这条，检出时 main.js 会被改成 CRLF，
+# index.html 会被存成 LF —— 工作区哈希就和「最终版」对不上了。
+* -text

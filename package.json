@@ -1,0 +1,54 @@
+{
+  "name": "local-player",
+  "version": "0.1.0",
+  "description": "A local music player built with Electron",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win portable"
+  },
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "app-builder-bin": "^4.2.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.0"
+  },
+  "dependencies": {
+    "music-metadata": "^13.0.3"
+  },
+  "build": {
+    "appId": "com.local.music",
+    "productName": "LocalMusic",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "**/*",
+      "!test-*.mjs",
+      "!out.log",
+      "!err.log",
+      "!release/**",
+      "!node_modules/.cache/**",
+      "!_icons/**",
+      "!.npmrc"
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "LocalMusic.exe"
+    },
+    "npmRebuild": false,
+    "asar": true
+  }
+}

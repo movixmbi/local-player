@@ -1,0 +1,3678 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>本地音乐</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      /* 暖色主题：土黄打底，面板走同色系的暖白，强调色用墨绿 */
+      --bg: #e3b36e;
+      --panel: #fbf5e9;
+      --panel-warm: #f6e7cc;
+      --panel-solid: #fefaf3;
+      --line: rgba(94, 63, 20, 0.14);
+      --text: #2b2116;
+      --muted: #6e5b41;
+      --dim: #a18b6d;
+      --accent: #3f4d2a;
+      --accent-dim: rgba(63, 77, 42, 0.16);
+      /* 大面积高亮走暖黄：墨绿低透明度压在暖底上会混成脏灰，
+         所以选中块、播放行这类成片的底色用土黄系，墨绿只留给文字和图标 */
+      --highlight: rgba(227, 179, 110, 0.30);
+      --highlight-solid: #efd3a4;
+      --hover: rgba(211, 165, 96, 0.22);
+      /* 强调色的几档透明，替代原先散落各处的蓝色 rgba */
+      --accent-16: rgba(74, 87, 48, 0.16);
+      --accent-35: rgba(74, 87, 48, 0.35);
+      --accent-45: rgba(74, 87, 48, 0.45);
+      /* 列表滚动条宽度：顶栏/工具栏的右留白要跟着它走，才能和列表内容右边缘对齐 */
+      --sbw: 14px;
+      --edge-right: calc(46px + var(--sbw));
+    }
+
+    html, body { height: 100%; }
+
+    body {
+      background:
+        radial-gradient(1100px 600px at 10% -10%, rgba(255, 246, 224, 0.32), transparent 62%),
+        radial-gradient(900px 520px at 100% 0%, rgba(122, 76, 16, 0.14), transparent 58%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* ---------- 顶栏 ---------- */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 8px var(--edge-right) 8px 24px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      -webkit-app-region: drag;
+      position: relative;
+      z-index: 40;
+      flex: none;
+    }
+
+    .brand {
+      font-size: 15px; font-weight: 600; letter-spacing: 0.08em; white-space: nowrap;
+      cursor: pointer;
+      padding: 5px 10px;
+      margin: -5px -10px;
+      border-radius: 9px;
+      -webkit-app-region: no-drag;
+      transform: scale(1);
+      transition: background 150ms ease, opacity 150ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+    .brand:hover { background: var(--hover); }
+    .brand:active { background: rgba(94, 63, 20, .08); transform: scale(0.96) !important; }
+    .brand.disabled { opacity: .45; pointer-events: none; }
+    .brand span { color: var(--accent); }
+
+    .path {
+      flex: 1;
+      font-size: 12px;
+      color: var(--dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 60px;
+    }
+
+    .search-wrap { position: relative; -webkit-app-region: no-drag; }
+
+    .search {
+      width: 440px;
+      max-width: 42vw;
+      height: 40px;
+      font: inherit;
+      font-size: 14px;
+      padding: 0 18px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: rgba(94, 63, 20, .05);
+      color: var(--text);
+      outline: none;
+      transition: border-color 160ms ease, background 160ms ease;
+    }
+
+    .search:focus { border-color: var(--accent-45); background: var(--panel-solid); }
+    .search::placeholder { color: var(--dim); }
+    /* 点进去就把提示语让开，否则空框里的灰字看着像已经输入了内容 */
+    .search:focus::placeholder { color: transparent; }
+
+    .search-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      right: 0;               /* 跟搜索框同宽、同左边缘（搜索框 440） */
+      max-height: 320px;
+      overflow-y: auto;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, .14);
+      padding: 6px;
+      display: none;
+      z-index: 60;
+    }
+
+    .search-panel.show { display: block; animation: drop 160ms ease both; }
+
+    .search-item {
+      position: relative;
+      display: flex;
+      align-items: stretch;
+      padding: 7px 10px;
+      border-radius: 8px;
+      /* 原来 50.8px，+5% */
+      min-height: 53.3px;
+    }
+
+    /* 歌名/歌手是浮在板块之上的一层，**不参与板块分割**。
+       所以间隔线是从整行的最左端开始按比例切的，不是从歌名右边开始。
+       pointer-events: none 让点击落到下面的板块上。
+       默认几乎占满整行（长歌名可以自由延伸）；悬停到第 2 块及以后时，
+       JS 会把 --name-max 收窄到前一块的右边界，给「跳转至：歌单名」腾地方。 */
+    .search-item .info {
+      position: absolute;
+      left: 10px;
+      top: 7px;
+      bottom: 7px;
+      max-width: var(--name-max, calc(100% - 24px));
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 2;
+      transition: max-width 300ms cubic-bezier(.4, .1, .2, 1), opacity 220ms ease;
+    }
+
+    /* 点了 ⋯ 展开之后，四块把整行占满，歌名被挤没 */
+    .search-item.slots-expanded .info {
+      max-width: 0;
+      opacity: 0;
+    }
+    .search-item .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .search-item .a { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+    /* 右侧板块区。板块改成**绝对定位**，left/width 由 JS 算，
+       这样才能做「⋯ → 展开 → >」时各块依次滑动的效果（flex 流里做不了错峰滑动）。
+       现在铺满整行宽度，按「这首歌在几个歌单里」横切。曲库永远算第一块。 */
+    .search-item .slots {
+      flex: 1;
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    /* 首次排版时关掉过渡，否则所有块会从 0 宽度「长」出来 */
+    .search-item .slots.no-anim .slot { transition: none; }
+
+    /* 展开态左上角的「跳转至」标签：不占布局、不可点，只在展开时淡入。
+       left 是算出来的：10px 字号 + .5px 字距 = 每字 10.5px，「转」的中心在标签内 15.75px，
+       而「>」宽 26px、间隔线1 正好落在 26px，所以 26−15.75 = 10.25px。
+       改字号或 letter-spacing 都要重算这个值（实测两边应同为 26.00px）。 */
+    .search-item .slots-label {
+      position: absolute;
+      left: 10.25px;
+      top: 0;
+      font-size: 10px;
+      line-height: 1;
+      color: var(--dim);
+      letter-spacing: .5px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 200ms ease;
+      z-index: 3;
+      user-select: none;
+    }
+    .search-item.slots-expanded .slots-label { opacity: 1; }
+
+    .search-item .slot {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 5px;
+      cursor: pointer;
+      opacity: 0;
+      /* --d 是逐块的错峰延迟，由 JS 写；background-color 不参与延迟 */
+      transition: left 300ms cubic-bezier(.4, .1, .2, 1) var(--d, 0ms),
+                  width 300ms cubic-bezier(.4, .1, .2, 1) var(--d, 0ms),
+                  opacity 200ms ease var(--d, 0ms),
+                  background-color 150ms ease;
+    }
+
+    /* 间隔线：很矮的一小段（14px，比逗号高不了多少），垂直居中，淡灰。
+       **默认完全隐藏**，只有鼠标落在这块上时，它左边那条才淡入。
+       原因是歌名默认占满整行、浮在线之上，常显的线会跟歌名打架。 */
+    .search-item .slot::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 1px;
+      height: 14px;
+      background: rgba(94, 63, 20, .13);
+      opacity: 0;
+      transition: opacity 130ms ease;
+    }
+
+    .search-item .slot:hover::before { opacity: 1; }
+
+    /* 收起态最左边那一块紧贴行边，它前面不该有线 */
+    .search-item .slots:not(.expanded) .slot[data-i="0"]::before { display: none; }
+
+    .search-item .slot:hover { background: rgba(94, 63, 20, .05); }
+
+    /* 悬停时逐渐浮现的两行小字 */
+    .search-item .slot .hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.25;
+      text-align: center;
+      padding: 0 2px;
+      opacity: 0;
+      transition: opacity 190ms ease;
+      pointer-events: none;
+    }
+    .search-item .slot:hover .hint { opacity: 1; }
+
+    /* 展开态（第二组：板块四~七）——歌名已经被挤走了，所以不用再躲。
+       线和歌单名直接常显；「跳转至：」那一行去掉（此时位置本身就说明了用途），
+       只留歌单名，95px 宽刚好放得下四五个字。
+       悬停的淡亮仍然保留（.slot:hover 的 background）。 */
+    .search-item .slots.expanded .slot:not(.slot-back)::before { opacity: 1; }
+    .search-item .slots.expanded .slot .hint { opacity: 1; }
+    .search-item .slots.expanded .slot .hint i { display: none; }
+    .search-item .slot .hint i {
+      font-style: normal;
+      font-size: 9px;
+      color: var(--dim);
+    }
+    .search-item .slot .hint b {
+      font-weight: 400;
+      font-size: 10px;
+      color: var(--muted);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 第四格：窄，只有居中的三点。点它展开。 */
+    .search-item .slot.slot-more {
+      cursor: pointer;
+      color: rgba(94, 63, 20, .42);
+      font-size: 13px;
+    }
+    .search-item .slot.slot-more:hover { background: transparent; }
+
+    /* 展开后最左侧的收起按钮 */
+    .search-item .slot.slot-back {
+      cursor: pointer;
+      color: rgba(94, 63, 20, .42);
+      font-size: 13px;
+    }
+    .search-item .slot.slot-back:hover { background: transparent; }
+
+    .search-empty { padding: 16px; font-size: 12px; color: var(--dim); text-align: center; }
+
+    button {
+      -webkit-app-region: no-drag;
+      font: inherit;
+      font-size: 13px;
+      padding: 9px 18px;
+      border-radius: 9px;
+      border: 1px solid var(--accent-35);
+      background: var(--accent-dim);
+      color: var(--accent);
+      cursor: pointer;
+      transform: scale(1);
+      /* 松开：280ms 带过冲的回弹（backOut，过冲约 4%） */
+      transition: background 160ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    button:hover { background: var(--accent-16); }
+    /* 按下去缩一下，松开弹回（由 JS 打 class，不依赖 :active）。
+       按下和松开的曲线必须分开：按下 70ms ease-out（干脆、不过冲），
+       松开靠 button 上那条 280ms backOut（回弹）。共用一条曲线的话，
+       按下那一下也会过冲，看起来像「弹了一下才按下去」。 */
+    .pressing {
+      transform: scale(0.94) !important;
+      /* 用 !important 压过各个按钮类自己的 280ms（.skip / .hp-btn / .icon-btn …），
+         否则同分时后定义的类赢，按下会慢半拍。 */
+      transition-duration: 70ms !important;
+      transition-timing-function: ease-out !important;
+    }
+    button:disabled { opacity: 0.4; cursor: default; }
+
+    /* ---------- 工作区 ---------- */
+    .workspace { flex: 1; display: flex; min-height: 0; }
+
+    .sidebar {
+      width: 216px;
+      flex: none;
+      border-right: 1px solid var(--line);
+      background: var(--panel-warm);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .sidebar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px 10px;
+    }
+
+    .sidebar-title {
+      font-size: 11px;
+      letter-spacing: .14em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
+
+    .icon-btn {
+      width: 26px; height: 26px;
+      padding: 0;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 150ms ease, border-color 150ms ease, background 150ms ease,
+                  transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .icon-btn:hover { color: var(--accent); border-color: var(--accent-35); background: var(--accent-dim); }
+
+    .playlist-list { flex: 1; overflow-y: auto; padding: 4px 10px 16px; }
+
+    .playlist-list::-webkit-scrollbar { width: 8px; }
+    .playlist-list::-webkit-scrollbar-thumb {
+      background: rgba(94, 63, 20, 0.13);
+      border-radius: 8px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+
+    .pl-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      cursor: default;
+      position: relative;
+      transition: all 150ms ease;
+      margin-bottom: 2px;
+    }
+
+    .pl-item:hover { background: var(--hover); }
+    .pl-item.active {
+      background: var(--highlight-solid);
+      padding: 11px 12px;
+    }
+    .pl-item.active .pl-name { color: #4a2f0c; font-weight: 700; font-size: 14px; }
+    .pl-item.dragging { opacity: .45; }
+    .pl-item.drag-over { box-shadow: inset 0 2px 0 var(--accent); }
+
+    .pl-name {
+      flex: 1;
+      font-size: 13px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text);
+    }
+
+    .pl-more {
+      width: 22px; height: 22px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 14px;
+      border-radius: 6px;
+      opacity: 0;
+      transition: opacity 140ms ease, color 140ms ease, background 140ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .pl-item:hover .pl-more { opacity: 1; }
+    .pl-more:hover { color: var(--accent); background: var(--accent-dim); }
+
+    /* 正在播放动画 */
+    .playing-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
+      flex: none;
+    }
+
+    .playing-bars i {
+      display: block;
+      width: 2px;
+      background: var(--accent);
+      border-radius: 2px;
+      animation: bounce 900ms ease-in-out infinite;
+    }
+
+    .playing-bars i:nth-child(1) { height: 6px; animation-delay: 0ms; }
+    .playing-bars i:nth-child(2) { height: 11px; animation-delay: 150ms; }
+    .playing-bars i:nth-child(3) { height: 8px; animation-delay: 300ms; }
+
+    .playing-bars.big { height: 16px; gap: 3px; }
+    .playing-bars.big i { width: 3px; }
+    .playing-bars.big i:nth-child(1) { height: 8px; }
+    .playing-bars.big i:nth-child(2) { height: 15px; }
+    .playing-bars.big i:nth-child(3) { height: 11px; }
+
+    /* 主区 */
+    main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+
+    .main-tools {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px var(--edge-right) 4px 24px;
+      flex: none;
+      position: relative;
+      /* 曲库不显示排序下拉和「+」，.tools-right 是空的，这一栏只剩标题撑着，
+         会比普通歌单矮 13.6px，连带表头整体上移。钉住下限，让所有歌单的表头对齐。 */
+      min-height: 47.2px;
+    }
+
+    .main-title { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+    .main-title b { color: var(--text); font-weight: 600; }
+    .main-title .cnt { font-size: 11px; color: var(--dim); }
+
+    /* 回到顶部 / 定位：贴着「标题」列的左边缘 */
+    .tools-left {
+      position: absolute;
+      left: 160px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tools-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+
+    .select {
+      font: inherit;
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: rgba(94, 63, 20, .045);
+      color: var(--muted);
+      outline: none;
+      cursor: pointer;
+    }
+
+    .select:hover { border-color: var(--accent-35); color: var(--text); }
+
+    .list-scroll { flex: 1; overflow-y: auto; padding: 0 46px 12px 24px; min-height: 0; }
+
+    .list-scroll::-webkit-scrollbar { width: var(--sbw); }
+    .list-scroll::-webkit-scrollbar-thumb {
+      background: rgba(94, 63, 20, 0.12);
+      border-radius: 10px;
+      border: 3px solid transparent;
+      background-clip: padding-box;
+    }
+    .list-scroll::-webkit-scrollbar-thumb:hover { background-color: rgba(94, 63, 20, 0.20); }
+
+    /* ---------- 右起「添加歌曲」卡片 ---------- */
+    .main-body {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* 卡片作为一个真实的 flex 项：宽度 0 → 360，列表只会变窄，不会被平移 */
+    .picker-panel {
+      flex: none;
+      width: 0;
+      overflow: hidden;
+      transition: width 320ms cubic-bezier(.4, .1, .2, 1);
+      z-index: 6;
+    }
+
+    main.picker-open .picker-panel { width: 360px; }
+
+    .picker-inner {
+      width: 360px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel-solid);
+      border-left: 1px solid var(--line);
+      box-shadow: -14px 0 34px rgba(0, 0, 0, .06);
+    }
+
+    .picker-head {
+      flex: none;
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .picker-search {
+      width: 100%;
+      height: 36px;
+      font: inherit;
+      font-size: 13px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: rgba(94, 63, 20, .05);
+      color: var(--text);
+      outline: none;
+      transition: border-color 160ms ease, background 160ms ease;
+    }
+
+    .picker-search:focus { border-color: var(--accent-45); background: var(--panel-solid); }
+    .picker-search::placeholder { color: var(--dim); }
+    .picker-search:focus::placeholder { color: transparent; }
+
+    .picker-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 10px 20px;
+      min-height: 0;
+    }
+
+    .picker-body::-webkit-scrollbar { width: 8px; }
+    .picker-body::-webkit-scrollbar-thumb {
+      background: rgba(94, 63, 20, .13);
+      border-radius: 8px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+
+    /* 歌单分组 */
+    .pk-group { margin-bottom: 2px; }
+
+    .pk-group-head {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 13px;
+      color: var(--text);
+      transition: background 140ms ease;
+      user-select: none;
+    }
+
+    .pk-group-head:hover { background: var(--hover); }
+
+    .pk-arrow {
+      width: 11px;
+      flex: none;
+      font-size: 9px;
+      color: var(--dim);
+      transition: transform 220ms cubic-bezier(.4, .1, .2, 1);
+      display: inline-block;
+      text-align: center;
+    }
+
+    .pk-group.open .pk-arrow { transform: rotate(90deg); }
+
+    .pk-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .pk-count { flex: none; font-size: 11px; color: var(--dim); }
+
+    /* 展开动画：grid 0fr → 1fr，高度自适应 */
+    .pk-songs {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 260ms cubic-bezier(.4, .1, .2, 1);
+      perspective: 700px;
+    }
+
+    .pk-songs > .pk-songs-inner { overflow: hidden; min-height: 0; }
+    .pk-group.open .pk-songs { grid-template-rows: 1fr; }
+
+    /* 单曲候选行：+ 在行首，歌名/歌手整体右移约一个字符 */
+    .pk-song {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 8px;
+      border-radius: 7px;
+      font-size: 12px;
+      max-height: 44px;
+      transform-origin: center center;
+      transition: transform 280ms cubic-bezier(.4, .1, .2, 1),
+                  opacity 280ms ease,
+                  max-height 260ms cubic-bezier(.4, .1, .2, 1),
+                  padding-top 260ms ease,
+                  padding-bottom 260ms ease,
+                  font-size 260ms ease;
+    }
+
+    .pk-song:hover { background: var(--hover); }
+
+    /* 单击某首歌：纵向加高约 20%、字号略大，纯粹为了醒目 */
+    .pk-song.act {
+      padding-top: 10.5px;
+      padding-bottom: 10.5px;
+      font-size: 13px;
+      background: var(--accent-dim);
+    }
+
+    .pk-song.act .pk-t { font-weight: 600; }
+
+    .pk-song .pk-t {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text);
+    }
+
+    .pk-song .pk-a {
+      flex: none;
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11px;
+      color: var(--dim);
+    }
+
+    /* 加号：无边框，只有字形 */
+    .pk-song .pk-add {
+      flex: none;
+      width: 22px; height: 22px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 15px;
+      line-height: 1;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 130ms ease, background 130ms ease,
+                  transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .pk-song .pk-add:hover { color: var(--accent); background: var(--accent-dim); }
+
+    /* 纵向翻转消失，随后高度塌陷，下方条目滑动补位 */
+    .pk-song.leaving { transform: rotateX(90deg); opacity: 0; }
+    .pk-song.gone {
+      max-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      opacity: 0;
+      overflow: hidden;
+    }
+
+    .pk-empty {
+      padding: 34px 18px;
+      font-size: 12px;
+      color: var(--dim);
+      text-align: center;
+      line-height: 1.7;
+    }
+
+    .pk-more {
+      padding: 10px 8px 12px 30px;
+      font-size: 11px;
+      color: var(--dim);
+    }
+
+    .empty {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 26px;
+      animation: rise 600ms cubic-bezier(.2, .7, .3, 1) both;
+    }
+
+    .disc {
+      width: 116px; height: 116px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 50%, #eadcc3 0 26%, #f6ecd9 27% 38%, #ddcaab 39% 40%, #fbf5e8 41% 100%);
+      box-shadow: 0 20px 42px rgba(94, 63, 20, .12), inset 0 0 0 1px rgba(94, 63, 20, .06);
+      position: relative;
+    }
+
+    .disc::after {
+      content: "";
+      position: absolute;
+      inset: 50% auto auto 50%;
+      width: 9px; height: 9px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 14px rgba(74, 87, 48, .5);
+    }
+
+    .empty p { font-size: 14px; color: var(--muted); letter-spacing: .04em; }
+
+    .head {
+      display: grid;
+      grid-template-columns: 52px 46px 1fr 170px 156px;
+      gap: 12px;
+      padding: 10px 14px;
+      font-size: 11px;
+      letter-spacing: .1em;
+      color: var(--dim);
+      text-transform: uppercase;
+      position: sticky;
+      top: 0;
+      /* 必须是实色：表头是 sticky 的，滚动时行会从底下经过，
+         半透明会把歌名透上来跟「标题」叠在一起 */
+      background: #f8eeda;
+      z-index: 2;
+      transition: grid-template-columns 320ms cubic-bezier(.4, .1, .2, 1),
+                  gap 320ms cubic-bezier(.4, .1, .2, 1);
+    }
+
+    /* 卡片推开时：时长列收起，空间让给标题和歌手，避免三列挤成一团 */
+    main.picker-open .head,
+    main.picker-open .row {
+      grid-template-columns: 44px 36px 1fr 118px 0px;
+      gap: 10px;
+    }
+
+    main.picker-open .head .col-dur,
+    main.picker-open .row > .dur-slot {
+      opacity: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    /* ---------- 批量选择 ---------- */
+    .head-hash {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px; height: 22px;
+      margin: -4px 0 -4px -5px;
+      border-radius: 6px;
+      transition: background 140ms ease, color 140ms ease;
+      user-select: none;
+    }
+    .head-hash:hover { background: var(--hover); color: var(--text); }
+    .head-hash.on { color: var(--accent); background: var(--accent-dim); }
+
+    /* 标题 ⇄ 三个按钮：和「时长→按钮」同一套翻转 */
+    .head-title-slot {
+      position: relative;
+      height: 24px;
+      perspective: 700px;
+    }
+
+    .head-title-face {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      transition: transform 300ms cubic-bezier(.4, .1, .2, 1);
+    }
+
+    .head-title-acts {
+      gap: 8px;
+      transform: rotateX(180deg);
+    }
+
+    .list-batch .head-title-num { transform: rotateX(180deg); }
+    .list-batch .head-title-acts { transform: rotateX(0deg); }
+
+    .head-act {
+      padding: 3px 11px;
+      font-size: 11px;
+      line-height: 1.5;
+      letter-spacing: 0;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 140ms ease, border-color 140ms ease, background 140ms ease,
+                  transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+    .head-act:hover { color: var(--accent); border-color: var(--accent-35); background: var(--accent-dim); }
+
+    /* 编号 ⇄ 勾选框：只切显示，不重建 DOM */
+    .idx-num { display: inline; }
+    .pick {
+      display: none;
+      width: 15px; height: 15px;
+      border-radius: 4px;
+      border: 1.5px solid rgba(94,63,20,0.22);
+      background: transparent;
+      transition: background 140ms ease, border-color 140ms ease;
+      position: relative;
+      vertical-align: middle;
+    }
+    .list-batch .idx-num { display: none; }
+    .list-batch .pick { display: inline-flex; }
+    .pick.on { background: var(--accent); border-color: var(--accent); }
+    .pick.on::after {
+      content: "";
+      position: absolute;
+      left: 3.5px; top: 0px;
+      width: 5px; height: 9px;
+      border: solid #fff;
+      border-width: 0 1.8px 1.8px 0;
+      transform: rotate(42deg);
+    }
+
+    .row.picked { background: var(--highlight); }
+
+    /* 曲库里给「还没归到任何歌单」的歌点一个标记 */
+    .ung-dot {
+      display: none;
+      width: 5px; height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: .5;
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+    .row.ung .ung-dot { display: inline-block; }
+    .list-batch .ung-dot { display: none !important; }
+
+    .row {
+      display: grid;
+      grid-template-columns: 52px 46px 1fr 170px 156px;
+      gap: 12px;
+      align-items: center;
+      padding: 7px 14px;
+      border-radius: 10px;
+      cursor: default;
+      transition: background 140ms ease,
+                  padding 190ms cubic-bezier(.4, .1, .2, 1),
+                  grid-template-columns 320ms cubic-bezier(.4, .1, .2, 1),
+                  gap 320ms cubic-bezier(.4, .1, .2, 1);
+      animation: fadein 320ms ease both;
+      position: relative;
+      /* 视口外的行不参与布局和绘制。切到 513 首的曲库时，渲染成本从 ~380ms 降到 ~70ms。
+         值要写「内容盒」：行高 54 减去上下 padding 14 = 40。写 54 的话，
+         还没渲染过的行会按 68px 估算，滚动条凭空长高 6762px（实测）。 */
+      content-visibility: auto;
+      contain-intrinsic-size: auto calc(var(--row-h, 54px) - 14px);
+    }
+
+    /* 切歌单的翻转：只给可见的那二十来行加，不给容器加。
+       容器级 transform 会让浏览器为全部 513 行做分层（实测 Layerize 314ms），
+       而只落在行上时是 30ms —— 这是这次改动里最关键的一条。
+       flip-hidden 是「无过渡地摆成压扁状态」，用来给翻入做起点。
+       时长和错峰要和 JS 里的 FLIP_OUT_MS / FLIP_IN_MS / FLIP_STAGGER 对得上。 */
+    .row.flip-hidden {
+      transform: scaleY(0);
+      opacity: .2;
+      transition: none;
+    }
+    .row.flip-out {
+      transform: scaleY(0);
+      opacity: .2;
+      transition: transform 55ms cubic-bezier(.4, 0, .6, 1),
+                  opacity 55ms ease;
+    }
+    .row.flip-in {
+      transition: transform 55ms cubic-bezier(.2, .9, .3, 1),
+                  opacity 55ms ease;
+    }
+
+    /* 搜索定位：那一行柔着亮两下。
+       用户明确要的是「淡亮」，不是「高亮」——所以用接近白色的一层浅浅浮起来，
+       而不是 .selected 那种灰底，也不是蓝底。
+       选择器必须带 #list 前缀：`#list.no-fade .row { animation: none }` 的优先级更高，
+       少了这个前缀动画会被它按掉（踩过）。 */
+    @keyframes flashSoft {
+      0%   { background-color: transparent; }
+      30%  { background-color: rgba(255, 255, 255, .58); }
+      100% { background-color: transparent; }
+    }
+    #list .row.flash-soft { animation: flashSoft 460ms ease both; }
+
+    /* 右键展开：歌手和时长一起左移两个字符（弹性列被右侧留白挤窄），
+       歌手列同时收窄、时长列加宽，腾出来的空间给放大的按钮 */
+    .row.acts-open {
+      padding-right: 46px;
+      grid-template-columns: 52px 46px 1fr 138px 188px;
+    }
+
+    .row:hover { background: var(--hover); }
+    .row.selected { background: rgba(94, 63, 20, 0.06); }
+
+    /* 刚加入本歌单的歌：比周围稍亮一点，点任意处即消失 */
+    .row.fresh:not(.playing) { background: rgba(255, 254, 249, 0.92); }
+
+    .row.playing {
+      background: var(--highlight);
+      padding: 18px 14px;
+      margin: 2px 0;
+      box-shadow: 0 3px 14px rgba(150, 104, 40, 0.16);
+    }
+    /* 播放行的上下 padding 更大，展开时右侧留白要单独补上 */
+    .row.playing.acts-open { padding-right: 46px; }
+    .row.playing::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 16%; bottom: 16%;
+      width: 4px;
+      border-radius: 4px;
+      background: var(--accent);
+    }
+    .row.playing .title { color: var(--accent); font-weight: 600; font-size: 16px; }
+    .row.playing .idx { color: var(--accent); font-size: 13px; }
+
+    .idx { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+    .title {
+      font-size: 14px;
+      overflow: hidden;
+      white-space: nowrap;
+      container-type: inline-size;
+    }
+
+    .title > span {
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: top;
+    }
+
+    /* 悬浮时松开展示全文并来回滚动，滚到头再滚回来 */
+    .row:hover .title > span {
+      max-width: none;
+      overflow: visible;
+      text-overflow: clip;
+      animation: slideTitle 6s linear infinite alternate;
+    }
+
+    @keyframes slideTitle {
+      from { transform: translateX(0); }
+      to { transform: translateX(min(0px, calc(-100% + 100cqw))); }
+    }
+    .artist { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fmt {
+      font-size: 10px; color: var(--dim); letter-spacing: .08em;
+      border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; justify-self: start;
+    }
+    .dur-slot {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 40px;
+      perspective: 700px;
+      transition: opacity 320ms ease;
+    }
+
+    /* 表头的「时长」和行里的时长列一起淡出，时长统一 320ms */
+    .col-dur { transition: opacity 320ms ease; }
+
+    .dur-face {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding-left: 28px;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      transition: transform 300ms cubic-bezier(.4, .1, .2, 1);
+    }
+
+    .dur-face.dur {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dur-face.acts {
+      gap: 4px;
+      transform: rotateX(180deg);
+    }
+
+    /* 滑动和翻转同时起跑：时长在转走的同时，歌手已经在左移；
+       转到 90° 时时长面消失、按钮面开始转进来 */
+    .row.acts-open .dur-face.dur { transform: rotateX(180deg); }
+    .row.acts-open .dur-face.acts { transform: rotateX(0deg); }
+
+    .cover-cell {
+      width: 34px; height: 34px;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    .row-act {
+      width: 50px; height: 50px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 24px;
+      line-height: 1;
+      border-radius: 11px;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 130ms ease, background 130ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .row-act:hover { color: var(--accent); background: var(--accent-dim); }
+    .row-act:disabled { opacity: .25; }
+
+    .row.dragging { opacity: .4; }
+
+    /* 切歌单时不做整屏淡入：500 多行同时从透明浮现，看起来像闪一下 */
+    /* 只按掉入场动画（fadein）。别写成 `#list.no-fade .row`——那和
+       `#list .row.flash-soft` 同优先级，同分时后定义的赢，会把搜索定位的淡亮一起按死。 */
+    #list.no-fade .row:not(.flash-soft) { animation: none; }
+    .row.drop-before::after,
+    .row.drop-after::after {
+      content: "";
+      position: absolute;
+      left: 6px; right: 6px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+      pointer-events: none;
+      z-index: 3;
+    }
+    .row.drop-before::after { top: -2px; }
+    .row.drop-after::after { bottom: -2px; }
+
+    /* ---------- 播放条（一行：当前播放 / 模式 + 进度 / 音量） ---------- */
+    footer {
+      display: grid;
+      grid-template-columns: 216px 1fr 150px 40px;
+      align-items: center;
+      gap: 18px;
+      height: 64px;
+      padding: 0 24px 0 0;
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      position: relative;
+      z-index: 30;
+      flex: none;
+    }
+
+    /* 左侧 216px 不画分隔线，和侧边栏底部连成一片 L */
+    footer::after {
+      content: "";
+      position: absolute;
+      left: 216px; right: 0; top: 0;
+      height: 1px;
+      background: var(--line);
+    }
+
+    .now-playing {
+      min-width: 0;
+      padding-left: 24px;
+      /* 右边补 29px：滚动到底时文字右边缘落在 216-29=187.2，正好和上面歌单名的右边缘对齐。
+         不加的话 cqw 会算成 192，文字会一直滚到 216 贴住侧栏边缘。 */
+      padding-right: 29px;
+      font-size: 13px;
+      color: var(--muted);
+      /* overflow 不放在这里：裁剪会按 padding box 算，文字会滚进左右留白区（贴着窗口边缘）。
+         挪到内层 .now-inner，裁的就是内容区自己。 */
+      height: 100%;
+      display: flex;
+      align-items: center;
+      container-type: inline-size;
+    }
+
+    .now-inner {
+      width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    /* 一直自动滚动，不用悬浮 */
+    .now-inner > span {
+      display: inline-block;
+      max-width: none;
+      overflow: visible;
+      text-overflow: clip;
+      vertical-align: top;
+      animation: slideTitle 9s linear infinite alternate;
+    }
+
+    .now-playing b { color: var(--text); font-weight: 500; }
+
+    .progress-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .volume {
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    /* ---------- 右下角的「播放列表」按钮 + 浮层 ---------- */
+    .queue-wrap { position: relative; }
+
+    .queue-menu {
+      position: absolute;
+      bottom: calc(100% + 10px);
+      right: 0;
+      width: 320px;
+      max-height: 420px;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 8px;
+      display: none;
+      z-index: 80;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
+    }
+
+    .queue-menu.show { display: block; animation: pop 150ms ease both; }
+
+    .queue-head {
+      font-size: 11px;
+      color: var(--dim);
+      padding: 6px 10px 8px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .queue-head span { color: var(--muted); }
+
+    .queue-list { max-height: 360px; overflow-y: auto; }
+
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .queue-item:hover { background: var(--hover); }
+    /* 正在播放的那首：上下各多 3px，比周围高一点，一眼能挑出来 */
+    .queue-item.playing {
+      color: var(--accent);
+      padding-top: 10px;
+      padding-bottom: 10px;
+    }
+    .queue-item .qi-name {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .queue-item .qi-artist {
+      flex: none;
+      max-width: 110px;
+      font-size: 11px;
+      color: var(--dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ---------- 左下角的大耳机：中间播放，两个耳罩是上下首 ---------- */
+    .side-player {
+      flex: none;
+      height: 178px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      margin-right: -1px;
+      background: var(--panel-warm);
+    }
+
+    .hp-wrap {
+      position: relative;
+      width: 160px;
+      height: 115px;
+    }
+
+    /* 耳机底下垫一层极淡的白色柔光：土黄描边落在暖沙色面板上对比太弱，
+       这团光是让它「浮」起来，而不是靠改图。 */
+    .hp-wrap::before {
+      content: "";
+      position: absolute;
+      inset: -22px -30px;
+      border-radius: 50%;
+      background: radial-gradient(closest-side, rgba(255, 253, 247, 0.92), rgba(255, 253, 247, 0) 74%);
+      pointer-events: none;
+    }
+
+    /* 只在播放时跳动，暂停就静止 */
+    .hp-wrap.playing {
+      animation: heartPulse 2.2s ease-in-out infinite;
+    }
+
+    .hp-img {
+      display: block;
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+      -webkit-user-drag: none;
+      user-select: none;
+      filter: drop-shadow(0 6px 13px rgba(120, 80, 22, 0.20));
+    }
+
+    /* 三个点击区：按标注的多边形切（上图倒三角=播放，左下=上一首，右下=下一首）。
+       clip-path 在 Chromium 里同时裁剪视觉与命中测试，被切掉的部分收不到点击。
+       三块互不重叠、拼起来正好覆盖整张图。 */
+    .hp-btn {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      transform: scale(1);
+      transition: transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .hp-play {
+      clip-path: polygon(18% 0%, 81% 0%, 65% 50.5%, 51% 100%, 34% 50.5%);
+    }
+
+    .hp-prev {
+      clip-path: polygon(0% 0%, 18% 0%, 34% 50.5%, 51% 100%, 0% 100%);
+    }
+
+    .hp-next {
+      clip-path: polygon(81% 0%, 100% 0%, 100% 100%, 51% 100%, 65% 50.5%);
+    }
+
+    /* 必须显式压掉全局的 `button:hover { background: ... }`（优先级 0,1,1）:
+       这里 (0,2,0) 才压得住。否则悬停时会在 clip-path 剪出的多边形里露出一块蓝色。 */
+    .hp-btn:hover,
+    .hp-btn:active {
+      background: transparent;
+    }
+
+    .hp-btn:active { transform: scale(0.94) !important; }
+
+    @keyframes heartPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.035); }
+    }
+
+    /* 播放模式：无外框，只有线条图标，颜色跟随状态 */
+    .skip {
+      width: 34px; height: 34px;
+      padding: 0;
+      border: none;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+      display: flex; align-items: center; justify-content: center;
+      transition: color 160ms ease, background 160ms ease,
+                  transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .skip:hover { color: var(--accent); background: var(--accent-dim); }
+    .skip.active { color: var(--accent); }
+    .skip svg { display: block; width: 19px; height: 19px; }
+
+    .mode-wrap { position: relative; }
+
+    .mode-menu, .more-menu {
+      position: absolute;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 6px;
+      display: none;
+      z-index: 80;
+      min-width: 132px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
+    }
+
+    .mode-menu { bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); }
+    .mode-menu.show, .more-menu.show { display: block; animation: pop 150ms ease both; }
+
+    .menu-item {
+      padding: 8px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .menu-item:hover { background: var(--hover); color: var(--text); }
+    .menu-item.active { color: var(--accent); }
+    .menu-item.danger:hover { color: #c0392b; background: rgba(192, 57, 43, .08); }
+
+    .progress-row span {
+      font-size: 11px;
+      color: var(--dim);
+      font-variant-numeric: tabular-nums;
+      min-width: 36px;
+    }
+
+    .progress-row span:last-child { text-align: right; }
+
+    /* ---------- 进度条：波形 ---------- */
+    .seek-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: 20px;
+      --p: 0%;
+    }
+
+    .wave {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      pointer-events: none;
+    }
+
+    .wave i {
+      flex: 1 1 0;
+      min-width: 1px;
+      border-radius: 1px;
+      background: currentColor;
+      transform-origin: center center;
+    }
+
+    /* 未经过：淡色、静止 */
+    .wave-base { color: rgba(94, 63, 20, .16); }
+
+    /* 已经过：高亮，并按进度裁剪 */
+    .wave-live {
+      color: var(--accent);
+      clip-path: inset(0 calc(100% - var(--p)) 0 0);
+    }
+
+    /* 柱形常驻动画，靠 play-state 开关：暂停时停在当前帧，不会弹回 */
+    .wave-live i {
+      animation: waveBounce 1.15s ease-in-out infinite alternate;
+      animation-play-state: paused;
+    }
+
+    .wave-live.playing i { animation-play-state: running; }
+
+    @keyframes waveBounce {
+      from { transform: scaleY(1); }
+      to { transform: scaleY(.45); }
+    }
+
+    /* 真正的 range 变成透明交互层，叠在波形之上 */
+    .seek-wrap input[type="range"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      flex: none;
+      background: transparent;
+      border-radius: 0;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1;
+      height: 4px;
+      border-radius: 4px;
+      background: rgba(94, 63, 20, 0.12);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      transition: transform 120ms ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.15); }
+
+    .volume span { font-size: 11px; color: var(--dim); }
+
+    /* ---------- 弹窗 ---------- */
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.28);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+    }
+
+    .modal-mask.show { display: flex; }
+
+    .modal {
+      width: 340px;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, .2);
+      animation: rise 180ms ease both;
+      overflow: hidden;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px 12px;
+    }
+
+    .modal-title { font-size: 14px; font-weight: 600; }
+
+    .modal-close {
+      width: 24px; height: 24px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 16px;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 140ms ease, background 140ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+
+    .modal-close:hover { color: var(--text); background: var(--hover); }
+
+    .modal-body { padding: 0 18px 6px; }
+    .modal-body p { font-size: 13px; color: var(--muted); line-height: 1.6; }
+
+    .modal-input {
+      width: 100%;
+      font: inherit;
+      font-size: 13px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: rgba(94, 63, 20, .045);
+      color: var(--text);
+      outline: none;
+    }
+
+    .modal-input:focus { border-color: var(--accent-45); background: var(--panel-solid); }
+
+    .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 18px 18px; }
+    .modal-foot button { padding: 8px 18px; font-size: 13px; border-radius: 8px; }
+
+    .btn-plain { border-color: var(--line); background: transparent; color: var(--muted); }
+    .btn-plain:hover { background: var(--hover); color: var(--text); }
+
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes fadein {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes drop {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes pop {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes bounce {
+      0%, 100% { transform: scaleY(.45); }
+      50% { transform: scaleY(1); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand" id="pick" title="选择文件夹">本地<span>音乐</span></div>
+    <div class="path" id="path">还没有选择文件夹</div>
+    <div class="search-wrap">
+      <input class="search" id="search" type="text" placeholder="搜索标题或歌手" autocomplete="off" />
+      <div class="search-panel" id="searchPanel"></div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span class="sidebar-title">歌单</span>
+        <button class="icon-btn" id="addPlaylistBtn" title="创建歌单">+</button>
+      </div>
+      <div class="playlist-list" id="playlistList"></div>
+
+      <div class="side-player">
+        <div class="hp-wrap">
+          <img class="hp-img" src="data:image/png;base64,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" alt="" draggable="false" />
+
+          <button class="hp-btn hp-prev" id="prevBtn" title="上一首" aria-label="上一首"></button>
+          <button class="hp-btn hp-play" id="playBtn" title="播放 / 暂停" aria-label="播放 / 暂停"></button>
+          <button class="hp-btn hp-next" id="nextBtn" title="下一首" aria-label="下一首"></button>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <div class="main-tools">
+        <div class="main-title">
+          <b id="currentPlaylistName">曲库</b>
+          <span class="cnt" id="songCount">0 首</span>
+        </div>
+        <div class="tools-left">
+          <button class="icon-btn" id="locateBtn" title="定位到正在播放">◎</button>
+          <button class="icon-btn" id="topBtn" title="回到顶部">↑</button>
+          <button class="icon-btn" id="nextUngBtn" title="定位到下一个未分组歌曲">◇</button>
+        </div>
+        <div class="tools-right">
+          <button class="icon-btn" id="addSongBtn" title="往歌单添加歌曲" style="display:none">+</button>
+          <select class="select" id="sortSelect" style="display:none">
+            <option value="added">按添加顺序</option>
+            <option value="name">按名称</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="main-body">
+        <div class="list-scroll" id="main">
+          <div class="empty" id="empty">
+            <div class="disc"></div>
+            <p>选一个文件夹，开始整理你的歌</p>
+          </div>
+          <div id="list"></div>
+        </div>
+
+        <aside class="picker-panel" id="pickerPanel">
+          <div class="picker-inner">
+            <div class="picker-head">
+              <input class="picker-search" id="pickerSearch" type="text" placeholder="搜索歌曲或歌手" autocomplete="off" />
+            </div>
+            <div class="picker-body" id="pickerBody"></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <footer>
+    <div class="now-playing"><div class="now-inner"><span>当前播放：<b id="nowTitle">—</b></span></div></div>
+    <div class="progress-row">
+      <div class="mode-wrap">
+        <button id="modeBtn" class="skip" title="播放模式">🔁</button>
+        <div class="mode-menu" id="modeMenu">
+          <div class="menu-item" data-mode="list">🔁　列表循环</div>
+          <div class="menu-item" data-mode="single">🔂　单曲循环</div>
+          <div class="menu-item" data-mode="shuffle">🔀　随机播放</div>
+        </div>
+      </div>
+      <span id="cur">0:00</span>
+      <div class="seek-wrap">
+        <div class="wave wave-base" id="waveBase"></div>
+        <div class="wave wave-live" id="waveLive"></div>
+        <input id="seek" type="range" min="0" max="1000" value="0" />
+      </div>
+      <span id="total">0:00</span>
+    </div>
+    <div class="volume">
+      <span id="volIcon">🔊</span>
+      <input id="vol" type="range" min="0" max="1" step="0.01" value="0.8" style="width:76px" />
+    </div>
+    <div class="queue-wrap">
+      <button id="queueBtn" class="skip" title="播放列表" aria-label="播放列表"></button>
+      <div class="queue-menu" id="queueMenu">
+        <div class="queue-head">播放列表 · <span id="queuePlName">—</span></div>
+        <div class="queue-list" id="queueList"></div>
+      </div>
+    </div>
+  </footer>
+
+  <div class="modal-mask" id="modalMask">
+    <div class="modal">
+      <div class="modal-head">
+        <span class="modal-title" id="modalTitle">标题</span>
+        <button class="modal-close" id="modalClose">×</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot">
+        <button class="btn-plain" id="modalCancel">取消</button>
+        <button id="modalOk">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="more-menu" id="plMoreMenu">
+    <div class="menu-item" data-act="rename">重命名</div>
+    <div class="menu-item" data-act="delete">删除</div>
+    <div class="menu-item" data-act="play-first">从第一首播放</div>
+    <div class="menu-item" data-act="resume">接着上次播放</div>
+  </div>
+
+  <div class="more-menu" id="songMoreMenu">
+    <div class="menu-item" data-act="top">置顶</div>
+    <div class="menu-item" data-act="next">下首播放</div>
+    <div class="menu-item" data-act="loop">单曲循环</div>
+  </div>
+
+  <div class="more-menu" id="addToMenu"></div>
+
+  <script>
+    const pickBtn = document.getElementById('pick')
+    const searchEl = document.getElementById('search')
+    const searchPanel = document.getElementById('searchPanel')
+    const listEl = document.getElementById('list')
+    const emptyEl = document.getElementById('empty')
+    const pathEl = document.getElementById('path')
+    const songCountEl = document.getElementById('songCount')
+    const playBtn = document.getElementById('playBtn')
+    const prevBtn = document.getElementById('prevBtn')
+    const nextBtn = document.getElementById('nextBtn')
+    const modeBtn = document.getElementById('modeBtn')
+    const modeMenu = document.getElementById('modeMenu')
+    const nowTitle = document.getElementById('nowTitle')
+    const hpWrap = document.querySelector('.hp-wrap')
+    const curEl = document.getElementById('cur')
+    const totalEl = document.getElementById('total')
+    const seekEl = document.getElementById('seek')
+    const seekWrap = document.querySelector('.seek-wrap')
+    const waveBase = document.getElementById('waveBase')
+    const waveLive = document.getElementById('waveLive')
+    const volEl = document.getElementById('vol')
+    const playlistList = document.getElementById('playlistList')
+    const addPlaylistBtn = document.getElementById('addPlaylistBtn')
+    const currentPlaylistName = document.getElementById('currentPlaylistName')
+    const sortSelect = document.getElementById('sortSelect')
+    const addSongBtn = document.getElementById('addSongBtn')
+    const pickerPanel = document.getElementById('pickerPanel')
+    const pickerSearch = document.getElementById('pickerSearch')
+    const pickerBody = document.getElementById('pickerBody')
+    const locateBtn = document.getElementById('locateBtn')
+    const nextUngBtn = document.getElementById('nextUngBtn')
+    const plMoreMenu = document.getElementById('plMoreMenu')
+    const songMoreMenu = document.getElementById('songMoreMenu')
+    const addToMenu = document.getElementById('addToMenu')
+    const modalMask = document.getElementById('modalMask')
+    const modalTitle = document.getElementById('modalTitle')
+    const modalBody = document.getElementById('modalBody')
+    const modalClose = document.getElementById('modalClose')
+    const modalCancel = document.getElementById('modalCancel')
+    const modalOk = document.getElementById('modalOk')
+
+    const audio = new Audio()
+    audio.volume = 0.8
+
+    const MODES = ['list', 'single', 'shuffle']
+
+    /* 播放模式图标：纯线条，颜色跟随 currentColor（平时灰、激活蓝） */
+    const SVG_ATTR = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"'
+    const ICON_LIST = `<svg ${SVG_ATTR}><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`
+    const ICON_SINGLE = `<svg ${SVG_ATTR}><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></svg>`
+    const ICON_SHUFFLE = `<svg ${SVG_ATTR}><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></svg>`
+
+    const MODE_META = {
+      list: { icon: ICON_LIST, title: '列表循环' },
+      single: { icon: ICON_SINGLE, title: '单曲循环' },
+      shuffle: { icon: ICON_SHUFFLE, title: '随机播放' }
+    }
+
+    const BARS = '<span class="playing-bars"><i></i><i></i><i></i></span>'
+    const BARS_BIG = '<span class="playing-bars big"><i></i><i></i><i></i></span>'
+
+    /* ---------- 进度条波形：固定高度图案，确定性生成，每次一致 ---------- */
+    const WAVE_BARS = 80
+
+    function buildWaveBars () {
+      let liveHtml = ''
+      let baseHtml = ''
+      for (let i = 0; i < WAVE_BARS; i++) {
+        // 已过：正弦叠加，得到自然起伏又不随机的轮廓
+        const v = 0.32 + 0.68 * Math.abs(Math.sin(i * 0.55) * Math.cos(i * 0.21 + 0.4))
+        const h = Math.round(v * 100)
+        const delay = (i * 37) % 780
+        liveHtml += `<i style="height:${h}%;animation-delay:${delay}ms"></i>`
+        // 未过：全部等高，整齐
+        baseHtml += '<i style="height:40%"></i>'
+      }
+      waveBase.innerHTML = baseHtml
+      waveLive.innerHTML = liveHtml
+    }
+    buildWaveBars()
+
+    function setWaveProgress (p) {
+      const v = Math.max(0, Math.min(100, Number(p) || 0))
+      seekWrap.style.setProperty('--p', v + '%')
+    }
+
+    let libraryItems = []
+    let playlists = [
+      { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], pinned: [], added: [], sort: 'name' }
+    ]
+    let currentPlaylistId = 'library'
+    let playingPlaylistId = 'library'
+    let currentPath = null
+    let selectedPath = null
+    let playMode = 'list'
+    let dragSrcId = null
+    let menuTargetId = null
+    let nextQueue = []
+    let queueAnchor = null
+    let loopOnePath = null
+    let menuSongPath = null
+    let addToPaths = []
+    let dragSongPath = null
+    let dragDropAfter = false
+    let openActsPath = null
+    let batchStage = 0
+    const pickedPaths = new Set()
+    /* 只有启动后第一次渲染播淡入；之后切歌单直接出现，避免整屏闪 */
+    let listFirstPaint = true
+
+    /* 「添加歌曲」卡片状态 */
+    let pickerOpen = false
+    let pickerOwnerId = null
+    let pickerDirty = false
+    let pickerTimer = null
+    const pickerExpanded = new Set()
+    let pickerActivePath = null
+
+    /* 本次会话里刚加入当前歌单的歌：渲染时稍亮，点任意处即清空 */
+    const freshPaths = new Set()
+
+    function escapeHtml (s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]))
+    }
+
+    function fmtDuration (sec) {
+      if (!sec || !isFinite(sec)) return '0:00'
+      const m = Math.floor(sec / 60)
+      const s = Math.floor(sec % 60)
+      return `${m}:${String(s).padStart(2, '0')}`
+    }
+
+    function uid () {
+      return 'pl_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+    }
+
+    function getPlaylist (id) {
+      return playlists.find(p => p.id === id)
+    }
+
+    /* 只存在于「曲库」、没被任何普通歌单收录的歌曲 */
+    function ungroupedPaths () {
+      const inOthers = new Set()
+      playlists.filter(p => !p.isDefault).forEach(p => {
+        (p.songs || []).forEach(s => inOthers.add(s))
+      })
+      return new Set(libraryItems.filter(it => !inOthers.has(it.path)).map(it => it.path))
+    }
+
+    function songsOf (pl) {
+      if (!pl) return []
+      if (pl.isDefault) {
+        const list = libraryItems.slice()
+        list.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+        return list
+      }
+      const map = new Map(libraryItems.map(it => [it.path, it]))
+      return pl.songs.map(p => map.get(p)).filter(Boolean)
+    }
+
+    function songByPath (path) {
+      return libraryItems.find(it => it.path === path)
+    }
+
+    function currentSongs () {
+      return songsOf(getPlaylist(currentPlaylistId))
+    }
+
+    /* 保证曲库存在且排第一；「未分组」已砍掉，老数据里的这个歌单会被丢弃 */
+    function normalizePlaylists () {
+      let lib = playlists.find(p => p.kind === 'library' || p.id === 'library')
+      if (!lib) lib = { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], pinned: [], added: [], sort: 'name' }
+      lib.kind = 'library'
+      lib.isDefault = true
+      const others = playlists.filter(p => p !== lib && !p.isDefault && p.kind !== 'ungrouped' && p.id !== 'ungrouped')
+      playlists = [lib, ...others]
+    }
+
+    /* 0.8 秒滚动定位：前 0.6 秒走 85%，最后 0.2 秒减速走完 */
+    function smoothScrollToCenter (row, duration = 800, onDone) {
+      const container = document.getElementById('main')
+      const contRect = container.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      const start = container.scrollTop
+      const target = start + (rowRect.top - contRect.top) - container.clientHeight / 2 + rowRect.height / 2
+      const delta = target - start
+      const t0 = performance.now()
+      const easeStart = Math.max(1, duration - 200)
+
+      function frame (now) {
+        const elapsed = now - t0
+        let p
+        if (elapsed <= easeStart) {
+          p = (elapsed / easeStart) * 0.85
+        } else {
+          const t = Math.min(1, (elapsed - easeStart) / 200)
+          p = 0.85 + 0.15 * (1 - Math.pow(1 - t, 3))
+        }
+        container.scrollTop = start + delta * p
+        if (elapsed < duration) requestAnimationFrame(frame)
+        else {
+          container.scrollTop = target
+          if (onDone) onDone()
+        }
+      }
+      requestAnimationFrame(frame)
+    }
+
+    /* 曲库里跳到下一个「未分组」的歌；到末尾就回到第一首 */
+    function locateNextUngrouped () {
+      if (currentPlaylistId !== 'library') {
+        currentPlaylistId = 'library'
+        renderAll()
+      }
+      const songs = currentSongs()
+      const set = ungroupedPaths()
+      const hits = []
+      songs.forEach((it, i) => { if (set.has(it.path)) hits.push(i) })
+      if (!hits.length) return
+
+      const anchor = selectedPath || currentPath
+      const anchorIdx = songs.findIndex(it => it.path === anchor)
+      const next = hits.find(i => i > anchorIdx)
+      const idx = next !== undefined ? next : hits[0]
+
+      setSelected(songs[idx].path)
+      const row = listEl.querySelectorAll('.row')[idx]
+      if (row) smoothScrollToCenter(row)
+    }
+
+    function locateCurrent () {
+      if (!currentPath) return
+      const songs = currentSongs()
+      const rows = listEl.querySelectorAll('.row')
+      let target = null
+      rows.forEach((row, i) => {
+        if (songs[i] && songs[i].path === currentPath) target = row
+      })
+      if (target) {
+        smoothScrollToCenter(target)
+        return
+      }
+      // 当前播放的歌不在正在看的歌单里，切到播放来源歌单再定位
+      if (playingPlaylistId && playingPlaylistId !== currentPlaylistId) {
+        currentPlaylistId = playingPlaylistId
+        renderAll()
+        requestAnimationFrame(() => {
+          const songs2 = currentSongs()
+          const rows2 = listEl.querySelectorAll('.row')
+          let t2 = null
+          rows2.forEach((row, i) => {
+            if (songs2[i] && songs2[i].path === currentPath) t2 = row
+          })
+          if (t2) smoothScrollToCenter(t2)
+        })
+      }
+    }
+
+    function ruleCompare (pl, a, b) {
+      if (pl.sort === 'name') {
+        const ia = songByPath(a)
+        const ib = songByPath(b)
+        return (ia?.name || '').localeCompare(ib?.name || '', 'zh-CN')
+      }
+      return pl.added.indexOf(a) - pl.added.indexOf(b)
+    }
+
+    /* 整区重排：只在「切换排序方式」时调用，会重置所有手动位置（第 31 条） */
+    function applySort (pl) {
+      if (!pl || pl.isDefault) return
+      const pinned = pl.songs.filter(p => pl.pinned.includes(p)).sort((a, b) => ruleCompare(pl, a, b))
+      const normal = pl.songs.filter(p => !pl.pinned.includes(p)).sort((a, b) => ruleCompare(pl, a, b))
+      pl.songs = [...pinned, ...normal]
+    }
+
+    /* 只把一首歌按规则放进它所属的那一区，其他歌的相对顺序一律不动。
+       手动拖过的位置因此不会被「置顶另一首」冲掉（第 30 条）。
+       定位方式：先算出含它在内的理想顺序，找到它前面那一首，
+       再在实际顺序里插到那一首后面——理想顺序只用来当锚，不用来覆盖。 */
+    function insertByRule (pl, path, asPinned) {
+      const group = pl.songs.filter(p => p !== path && pl.pinned.includes(p) === asPinned)
+      const ideal = [...group, path].sort((a, b) => ruleCompare(pl, a, b))
+      const i = ideal.indexOf(path)
+      const anchor = i > 0 ? ideal[i - 1] : null
+
+      const from = pl.songs.indexOf(path)
+      if (from >= 0) pl.songs.splice(from, 1)
+
+      let at
+      if (anchor && pl.songs.includes(anchor)) {
+        at = pl.songs.indexOf(anchor) + 1
+      } else if (asPinned) {
+        at = 0
+      } else {
+        const firstNormal = pl.songs.findIndex(p => !pl.pinned.includes(p))
+        at = firstNormal < 0 ? pl.songs.length : firstNormal
+      }
+      pl.songs.splice(at, 0, path)
+    }
+
+    async function togglePin (path) {
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      const wasPinned = pl.pinned.includes(path)
+      if (wasPinned) {
+        pl.pinned = pl.pinned.filter(p => p !== path)
+      } else {
+        pl.pinned.push(path)
+      }
+      insertByRule(pl, path, !wasPinned)
+      await savePlaylists()
+      renderMain()
+    }
+
+    /* ---------- 渲染 ---------- */
+    function renderPlaylists () {
+      playlistList.innerHTML = playlists.map(pl => {
+        const active = pl.id === currentPlaylistId
+        const playing = pl.id === playingPlaylistId
+        return `
+          <div class="pl-item${active ? ' active' : ''}" data-id="${pl.id}" draggable="${pl.isDefault ? 'false' : 'true'}">
+            ${playing && currentPath ? BARS : ''}
+            <span class="pl-name">${escapeHtml(pl.name)}</span>
+            <button class="pl-more" data-id="${pl.id}" title="更多">⋯</button>
+          </div>
+        `
+      }).join('')
+    }
+
+    function renderMain () {
+      const pl = getPlaylist(currentPlaylistId)
+
+      // 切到别的歌单时卡片自动收起（这里不调 renderMain，避免递归）
+      if (pickerOpen && pickerOwnerId !== currentPlaylistId) {
+        pickerOpen = false
+        pickerOwnerId = null
+        pickerDirty = false
+        document.querySelector('main').classList.remove('picker-open')
+        addSongBtn.textContent = '+'
+        addSongBtn.title = '往歌单添加歌曲'
+        pickerSearch.value = ''
+      }
+
+      currentPlaylistName.textContent = pl ? pl.name : '曲库'
+      const songs = currentSongs()
+      songCountEl.textContent = `${songs.length} 首`
+
+      if (pl && !pl.isDefault) {
+        sortSelect.style.display = ''
+        sortSelect.value = pl.sort === 'name' ? 'name' : 'added'
+        addSongBtn.style.display = ''
+      } else {
+        sortSelect.style.display = 'none'
+        addSongBtn.style.display = 'none'
+      }
+
+      // 「未分组」只对曲库有意义：其他歌单里的歌本来就都在自己的歌单里
+      nextUngBtn.style.display = (pl && pl.isDefault) ? '' : 'none'
+
+      if (!songs.length) {
+        emptyEl.style.display = 'flex'
+        listEl.innerHTML = ''
+        emptyEl.querySelector('p').textContent = libraryItems.length ? '这个歌单还没有歌' : '选一个文件夹，开始整理你的歌'
+        return
+      }
+
+      emptyEl.style.display = 'none'
+      const isDefault = pl && pl.isDefault
+      const ungSet = isDefault ? ungroupedPaths() : null
+      listEl.classList.toggle('no-fade', !listFirstPaint)
+      listFirstPaint = false
+      listEl.innerHTML = `
+        <div class="head">
+          <span class="head-hash" title="批量选择">#</span>
+          <span></span>
+          <span class="head-title-slot">
+            <span class="head-title-face head-title-num">标题</span>
+            <span class="head-title-face head-title-acts">
+              <button class="head-act" data-batch="add">+</button>
+              <button class="head-act" data-batch="remove">−</button>
+              <button class="head-act" data-batch="pin">置顶</button>
+            </span>
+          </span>
+          <span>歌手</span>
+          <span class="col-dur" style="padding-left:28px">时长</span>
+        </div>
+        ${songs.map((it, i) => `
+          <div class="row${it.path === currentPath ? ' playing' : ''}${it.path === selectedPath ? ' selected' : ''}${openActsPath === it.path ? ' acts-open' : ''}${ungSet && ungSet.has(it.path) ? ' ung' : ''}${freshPaths.has(it.path) ? ' fresh' : ''}" data-index="${i}" draggable="${isDefault ? 'false' : 'true'}">
+            <span class="idx"><span class="idx-num">${String(i + 1).padStart(2, '0')}</span><i class="pick"></i><i class="ung-dot"></i></span>
+            <span class="cover-cell">${it.path === currentPath ? BARS_BIG : ''}</span>
+            <span class="title"><span>${escapeHtml(it.name)}</span></span>
+            <span class="artist">${escapeHtml(it.artist || '—')}</span>
+            <span class="dur-slot" data-path="${escapeHtml(it.path)}">
+              <span class="dur-face dur">${fmtDuration(it.duration)}</span>
+              <span class="dur-face acts">
+                <button class="row-act" data-act="add" title="加入歌单">+</button>
+                <button class="row-act" data-act="remove" title="从本歌单删除"${isDefault ? ' disabled' : ''}>−</button>
+                <button class="row-act" data-act="more" title="更多">⋯</button>
+              </span>
+            </span>
+          </div>
+        `).join('')}
+      `
+      applyBatchUI()
+    }
+
+    function renderAll () {
+      renderPlaylists()
+      renderMain()
+    }
+
+    /* ---------- 右键展开：同一时间只允许一行 ---------- */
+    function setActsOpen (path) {
+      openActsPath = path
+      const songs = currentSongs()
+      listEl.querySelectorAll('.row').forEach((row, i) => {
+        row.classList.toggle('acts-open', !!path && songs[i] && songs[i].path === path)
+      })
+    }
+
+    /* ---------- 批量选择 ---------- */
+    /* 只切 class、不重建列表，避免 500 行重排造成闪烁 */
+    function applyBatchUI () {
+      const batch = batchStage > 0
+      listEl.classList.toggle('list-batch', batch)
+      const hash = listEl.querySelector('.head-hash')
+      if (hash) hash.classList.toggle('on', batch)
+      const songs = currentSongs()
+      listEl.querySelectorAll('.row').forEach((row, i) => {
+        const on = songs[i] ? pickedPaths.has(songs[i].path) : false
+        row.classList.toggle('picked', on)
+        const box = row.querySelector('.pick')
+        if (box) box.classList.toggle('on', on)
+      })
+    }
+
+    function exitBatch () {
+      if (!batchStage) return
+      batchStage = 0
+      pickedPaths.clear()
+      setActsOpen(null)
+      applyBatchUI()
+    }
+
+    /* 三态循环：进入 → 全选 → 退出 */
+    function cycleBatch () {
+      if (batchStage === 0) {
+        batchStage = 1
+        pickedPaths.clear()
+      } else if (batchStage === 1) {
+        batchStage = 2
+        currentSongs().forEach(it => pickedPaths.add(it.path))
+      } else {
+        batchStage = 0
+        pickedPaths.clear()
+      }
+      setActsOpen(null)
+      applyBatchUI()
+    }
+
+    function togglePick (path) {
+      const wasOn = pickedPaths.has(path)
+      if (wasOn) pickedPaths.delete(path)
+      else pickedPaths.add(path)
+      const songs = currentSongs()
+      const idx = songs.findIndex(it => it.path === path)
+      const row = listEl.querySelectorAll('.row')[idx]
+      if (!row) return
+      row.classList.toggle('picked', !wasOn)
+      const box = row.querySelector('.pick')
+      if (box) box.classList.toggle('on', !wasOn)
+    }
+
+    async function doBatchAction (kind) {
+      const paths = [...pickedPaths]
+      if (!paths.length) return
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl) return
+
+      if (kind === 'add') {
+        showAddToMenu(paths, document.querySelector('.head-act[data-batch="add"]'))
+        return
+      }
+
+      if (kind === 'pin') {
+        if (pl.isDefault) return
+        paths.forEach(p => {
+          if (!pl.pinned.includes(p)) pl.pinned.push(p)
+          insertByRule(pl, p, true)
+        })
+        await savePlaylists()
+        renderMain()
+        return
+      }
+
+      if (kind === 'remove') {
+        if (pl.isDefault) return
+        const ok = await openConfirm({
+          title: '批量删除',
+          text: `确定从本歌单删除选中的 ${paths.length} 首吗？其他歌单里的这些歌不受影响。`,
+          okText: '删除'
+        })
+        if (!ok) return
+        pl.songs = pl.songs.filter(p => !paths.includes(p))
+        pl.pinned = pl.pinned.filter(p => !paths.includes(p))
+        pl.added = pl.added.filter(p => !paths.includes(p))
+        pickedPaths.clear()
+        batchStage = 1
+        await savePlaylists()
+        renderMain()
+      }
+    }
+
+    /* 播放时只更新行样式，不重建列表（500 首时重建会卡） */
+    function updatePlayingRow (prevPath, nextPath) {
+      const songs = currentSongs()
+      const rows = listEl.querySelectorAll('.row')
+      rows.forEach((row, i) => {
+        const it = songs[i]
+        if (!it) return
+        const isNow = it.path === nextPath
+        const wasNow = it.path === prevPath
+        if (isNow || wasNow) {
+          row.classList.toggle('playing', isNow)
+          row.classList.toggle('selected', it.path === selectedPath)
+          const cell = row.querySelector('.cover-cell')
+          if (cell) cell.innerHTML = isNow ? BARS_BIG : ''
+        }
+      })
+    }
+
+    function setSelected (path) {
+      selectedPath = path
+      const songs = currentSongs()
+      listEl.querySelectorAll('.row').forEach((row, i) => {
+        const it = songs[i]
+        if (it) row.classList.toggle('selected', it.path === path)
+      })
+    }
+
+    /* ---------- 搜索 ---------- */
+    /* 这首歌能跳去哪些歌单。曲库永远排第一（它一定包含这首歌）。 */
+    function slotTargetsOf (path) {
+      const list = [{ id: 'library', name: '曲库' }]
+      for (const p of playlists) {
+        if (p.isDefault) continue
+        if ((p.songs || []).includes(path)) list.push({ id: p.id, name: p.name })
+      }
+      return list
+    }
+
+    /* 横向板块结构。曲库是第 0 块。全部板块都出 DOM，具体哪几个可见由 layoutSlots() 按页码算。
+       分页：每页固定 3 个板块。第 1 页「3 板块 + ⋯」；中间页「> + 3 板块 + ⋯」；末页「> + 3 板块」。
+       第一块（曲库）不放 .hint —— 它永远是曲库，不需要提示。 */
+    function searchSlotsHtml (path) {
+      const targets = slotTargetsOf(path)
+      const parts = [
+        '<span class="slots-label">跳转至</span>',
+        '<div class="slot slot-back">&gt;</div>',
+      ]
+      targets.forEach((t, i) => {
+        parts.push(`<div class="slot" data-i="${i}" data-pl="${escapeHtml(t.id)}" data-path="${escapeHtml(path)}">${
+          i === 0 ? '' : `<span class="hint"><i>跳转至：</i><b>${escapeHtml(t.name)}</b></span>`
+        }</div>`)
+      })
+      parts.push('<div class="slot slot-more">⋯</div>')
+      return `<div class="slots" data-n="${targets.length}" data-page="0">${parts.join('')}</div>`
+    }
+
+    const SLOT_EDGE_W = 26    // ⋯ 和 > 的宽度
+    const SLOT_PAGE_SIZE = 3  // 每页固定三个板块
+
+    /* 给一行的板块算位置。
+       n ≤ 3  不分页，N 块均分
+       n ≥ 4  分页：第 1 页「3 板块 + ⋯」；中间页「> + 3 板块 + ⋯」；末页「> + 3 板块」
+       当前页的板块显示，其余的全部推到行外待命（翻页时从右边滑进滑出）。
+       第 2 页起算「展开态」：线常显、歌单名常显、「跳转至」标签淡入。
+       动画靠 CSS transition，animate=true 时给每块错峰延迟。 */
+    function layoutSlots (item, animate) {
+      const wrap = item.querySelector('.slots')
+      if (!wrap) return
+      const W = wrap.clientWidth
+      if (!W) return
+      const n = +wrap.dataset.n || 0
+      const reals = [...wrap.querySelectorAll('.slot[data-i]')]
+      const back = wrap.querySelector('.slot-back')
+      const more = wrap.querySelector('.slot-more')
+
+      const pages = Math.max(1, Math.ceil(n / SLOT_PAGE_SIZE))
+      const page = Math.max(0, Math.min(pages - 1, +wrap.dataset.page || 0))
+      wrap.dataset.page = page
+
+      const expanded = page > 0
+      wrap.classList.toggle('expanded', expanded)
+      item.classList.toggle('slots-expanded', expanded)
+
+      if (!animate) wrap.classList.add('no-anim')
+
+      const put = (el, left, width, opacity, delay) => {
+        if (!el) return
+        el.style.left = left + 'px'
+        el.style.width = width + 'px'
+        el.style.opacity = opacity
+        el.style.pointerEvents = opacity ? '' : 'none'
+        el.style.setProperty('--d', (animate ? delay : 0) + 'ms')
+      }
+
+      if (n <= SLOT_PAGE_SIZE) {
+        const w = W / (n || 1)
+        reals.forEach((s, i) => put(s, i * w, w, 1, i * 45))
+        put(back, 0, 0, 0, 0)
+        put(more, W, 0, 0, 0)
+      } else {
+        const hasBack = page > 0
+        const hasMore = page < pages - 1
+        const edge = (hasBack ? SLOT_EDGE_W : 0) + (hasMore ? SLOT_EDGE_W : 0)
+        const w = (W - edge) / SLOT_PAGE_SIZE
+        const start = hasBack ? SLOT_EDGE_W : 0
+        const from = page * SLOT_PAGE_SIZE
+        const to = from + SLOT_PAGE_SIZE
+
+        put(back, 0, SLOT_EDGE_W, hasBack ? 1 : 0, 0)
+        put(more, W - SLOT_EDGE_W, SLOT_EDGE_W, hasMore ? 1 : 0, 0)
+
+        reals.forEach((s, i) => {
+          if (i >= from && i < to) {
+            put(s, start + (i - from) * w, w, 1, (i - from + 1) * 55)
+          } else {
+            put(s, W, w, 0, 0)   // 停在行外
+          }
+        })
+      }
+
+      if (!animate) {
+        void wrap.offsetHeight
+        requestAnimationFrame(() => wrap.classList.remove('no-anim'))
+      }
+    }
+
+    /* 翻页：delta = +1 往后，-1 往前 */
+    function shiftSlotsPage (item, delta) {
+      const wrap = item.querySelector('.slots')
+      if (!wrap) return
+      const n = +wrap.dataset.n || 0
+      const pages = Math.max(1, Math.ceil(n / SLOT_PAGE_SIZE))
+      const cur = +wrap.dataset.page || 0
+      const next = Math.max(0, Math.min(pages - 1, cur + delta))
+      if (next === cur) return
+      wrap.dataset.page = next
+      layoutSlots(item, true)
+    }
+
+    function showSearchPanel () {
+      const q = searchEl.value.trim().toLowerCase()
+      if (!q) { searchPanel.classList.remove('show'); return }
+      const matches = libraryItems
+        .filter(it => (it.name + ' ' + it.artist + ' ' + it.fileName).toLowerCase().includes(q))
+        .slice(0, 12)
+      if (!matches.length) {
+        searchPanel.innerHTML = '<div class="search-empty">没有匹配的歌</div>'
+        searchPanel.classList.add('show')
+        return
+      }
+      searchPanel.innerHTML = matches.map(it => `
+        <div class="search-item" data-path="${escapeHtml(it.path)}">
+          <div class="info">
+            <div class="t">${escapeHtml(it.name)}</div>
+            <div class="a">${escapeHtml(it.artist || '未知歌手')}</div>
+          </div>
+          ${searchSlotsHtml(it.path)}
+        </div>`).join('')
+      searchPanel.classList.add('show')
+      // 面板显示出来才量得到宽度，等一帧再排板块的位置
+      requestAnimationFrame(() => {
+        searchPanel.querySelectorAll('.search-item').forEach(el => layoutSlots(el, false))
+      })
+    }
+
+    /* 切到某个歌单并定位那首歌 —— 和点左侧歌单走同一套翻转动效。
+       能翻就翻；正在翻、或者本来就停在这个歌单，就直接定位，不排队。 */
+    async function goToSong (plId, path) {
+      if (currentPlaylistId === plId) { showAndFlashRow(path); return }
+      if (listFlipping) {
+        currentPlaylistId = plId
+        renderAll()
+        showAndFlashRow(path)
+        return
+      }
+      await flipSwitchPlaylist(plId, { focusPath: path })
+    }
+
+    /* 点某个板块 = 翻过去看这首歌，不播放。
+       面板收起，但**不清空搜索词**——再点一下搜索框就能把结果叫回来。 */
+    function jumpToPlaylist (plId, path) {
+      searchPanel.classList.remove('show')
+      goToSong(plId, path)
+    }
+
+    /* 点歌名/歌手那一侧：走默认规则。
+       当前正在看的歌单里有就留在原地，否则第一个收录它的非曲库歌单，都没有就去曲库。
+       注意这里**不设 selectedPath**：用户要的是「淡亮」，不是 .selected 那种灰底高亮。 */
+    function jumpToSong (path) {
+      searchPanel.classList.remove('show')
+
+      const cur = getPlaylist(currentPlaylistId)
+      const curHas = cur
+        ? (cur.isDefault
+            ? libraryItems.some(it => it.path === path)
+            : (cur.songs || []).includes(path))
+        : false
+      if (curHas) { showAndFlashRow(path); return }
+      const owners = playlists.filter(p => !p.isDefault && (p.songs || []).includes(path))
+      goToSong(owners.length ? owners[0].id : 'library', path)
+    }
+
+    /* 在当前列表里找到这首歌，滚到中间，到位后淡亮一下 */
+    function showAndFlashRow (path) {
+      const songs = currentSongs()
+      const idx = songs.findIndex(it => it.path === path)
+      if (idx < 0) return
+      const row = listEl.querySelectorAll('.row')[idx]
+      if (!row) return
+      // 等滚动到位再亮，否则动画在视口外就播完了
+      smoothScrollToCenter(row, 800, () => flashRow(row))
+    }
+
+    /* 淡亮一下：一层很浅的白浮起来再落下。不是高亮，不是两次。 */
+    function flashRow (row) {
+      row.classList.remove('flash-soft')
+      void row.offsetWidth   // 让动画能重播
+      row.classList.add('flash-soft')
+      clearTimeout(row._flashTimer)
+      row._flashTimer = setTimeout(() => row.classList.remove('flash-soft'), 500)
+    }
+
+    /* ---------- 播放 ---------- */
+    function play (item, fromPlaylistId, loopOne = false, keepQueue = false) {
+      if (!item) return
+      // 自己挑歌（点播放、双击行、搜索定位）会重置插队上下文；只有 next() 消费队列时才保留
+      if (!keepQueue) { nextQueue = []; queueAnchor = null }
+      if (fromPlaylistId) playingPlaylistId = fromPlaylistId
+      // 自己挑歌 = 重新洗一轮随机顺序；next/prev 内部推进时（keepQueue=true）不动它
+      if (!keepQueue && playMode === 'shuffle') {
+        rebuildShuffleSeq(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
+      }
+      loopOnePath = loopOne ? item.path : null
+      const prev = currentPath
+      currentPath = item.path
+      selectedPath = item.path
+
+      // 换歌时波形回到起点
+      setWaveProgress(0)
+      waveLive.classList.remove('playing')
+
+      audio.src = item.url
+      audio.play().catch(err => {
+        // 快速切歌/暂停时前一次 play() 会被 abort，这不是真的失败
+        if (err && err.name === 'AbortError') return
+        nowTitle.textContent = '播放失败：' + err.message
+      })
+
+      nowTitle.textContent = item.artist ? `${item.name} — ${item.artist}` : item.name
+      totalEl.textContent = fmtDuration(item.duration)
+
+      const pl = getPlaylist(playingPlaylistId)
+      if (pl) { pl.lastPlayed = item.path; savePlaylists() }
+
+      updatePlayingRow(prev, currentPath)
+      renderPlaylists()
+    }
+
+    function randomIndexExcluding (list, excludePath) {
+      const pool = list.map((_, i) => i).filter(i => list[i].path !== excludePath)
+      if (!pool.length) return 0
+      return pool[Math.floor(Math.random() * pool.length)]
+    }
+
+    /* ---------- 随机播放：预生成一整轮顺序，而不是每次现抽一根 ----------
+       好处：「下一首」是确定的，可预知、可回退。
+       坏处：不像真随机那样每首都独立，但同一轮的顺序固定 —— 这正是要的。 */
+    let shuffleSeq = []
+    let shufflePos = 0
+
+    function rebuildShuffleSeq (paths, current) {
+      const pool = paths.filter(p => p !== current)
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        const t = pool[i]
+        pool[i] = pool[j]
+        pool[j] = t
+      }
+      shuffleSeq = current ? [current, ...pool] : pool
+      shufflePos = current ? 0 : -1
+    }
+
+    /* 序列失效（歌单换了、当前歌不在了、长度对不上）就重建 */
+    function ensureShuffleSeq (songs) {
+      const paths = songs.map(s => s.path)
+      const stale = !shuffleSeq.length
+        || shuffleSeq.length !== paths.length
+        || shuffleSeq.some(p => !paths.includes(p))
+        || (currentPath && !shuffleSeq.includes(currentPath))
+      if (stale) rebuildShuffleSeq(paths, currentPath)
+    }
+
+    function next () {
+      while (nextQueue.length) {
+        const path = nextQueue.shift()
+        const item = libraryItems.find(it => it.path === path)
+        if (item) { play(item, playingPlaylistId, false, true); return }
+      }
+      const songs = songsOf(getPlaylist(playingPlaylistId))
+      if (!songs.length) return
+      // 插队队列走完了：接回插队前那首歌的下一首，而不是最后一首插队歌的下一首
+      let resumeAt = -2
+      if (queueAnchor) {
+        resumeAt = songs.findIndex(it => it.path === queueAnchor)
+        queueAnchor = null
+      }
+      if (playMode === 'shuffle') {
+        ensureShuffleSeq(songs)
+        shufflePos += 1
+        if (shufflePos >= shuffleSeq.length) {
+          // 一轮走完，重新洗一轮
+          rebuildShuffleSeq(songs.map(s => s.path), currentPath)
+          shufflePos = shuffleSeq.length > 1 ? 1 : 0
+        }
+        const p = shuffleSeq[shufflePos]
+        const item = songs.find(s => s.path === p) || libraryItems.find(s => s.path === p)
+        if (item) play(item, playingPlaylistId, false, true)
+        return
+      }
+      const idx = resumeAt >= 0 ? resumeAt : songs.findIndex(it => it.path === currentPath)
+      play(songs[(idx + 1) % songs.length], playingPlaylistId)
+    }
+
+    function prev () {
+      const songs = songsOf(getPlaylist(playingPlaylistId))
+      if (!songs.length) return
+      if (playMode === 'shuffle') {
+        ensureShuffleSeq(songs)
+        shufflePos = Math.max(0, shufflePos - 1)
+        const p = shuffleSeq[shufflePos]
+        const item = songs.find(s => s.path === p) || libraryItems.find(s => s.path === p)
+        if (item) play(item, playingPlaylistId, false, true)
+        return
+      }
+      let idx = songs.findIndex(it => it.path === currentPath)
+      if (idx < 0) {
+        // 当前正播的是插队歌（不在这个歌单里）：退回插队前那一首
+        const anchorAt = queueAnchor ? songs.findIndex(it => it.path === queueAnchor) : -1
+        if (anchorAt >= 0) { play(songs[anchorAt], playingPlaylistId); return }
+      }
+      play(songs[idx <= 0 ? songs.length - 1 : idx - 1], playingPlaylistId)
+    }
+
+    /* ---------- 弹窗 ---------- */
+    let modalResolve = null
+    let modalMode = 'prompt'
+
+    function closeModal (value) {
+      modalMask.classList.remove('show')
+      if (modalResolve) { modalResolve(value); modalResolve = null }
+    }
+
+    function openPrompt ({ title, value = '', placeholder = '' }) {
+      modalMode = 'prompt'
+      modalTitle.textContent = title
+      modalOk.textContent = '确认'
+      modalBody.innerHTML = `<input class="modal-input" id="modalInput" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" />`
+      modalMask.classList.add('show')
+      const input = document.getElementById('modalInput')
+      input.focus()
+      input.select()
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') closeModal(input.value.trim() || null)
+        if (e.key === 'Escape') closeModal(null)
+      })
+      return new Promise(resolve => { modalResolve = resolve })
+    }
+
+    function openConfirm ({ title, text, okText = '确认' }) {
+      modalMode = 'confirm'
+      modalTitle.textContent = title
+      modalBody.innerHTML = `<p>${escapeHtml(text)}</p>`
+      modalOk.textContent = okText
+      modalMask.classList.add('show')
+      return new Promise(resolve => { modalResolve = resolve })
+    }
+
+    modalClose.onclick = () => closeModal(null)
+    modalCancel.onclick = () => closeModal(null)
+    modalOk.onclick = () => {
+      if (modalMode === 'prompt') {
+        const input = document.getElementById('modalInput')
+        closeModal(input.value.trim() || null)
+      } else {
+        closeModal(true)
+      }
+    }
+    modalMask.addEventListener('click', e => {
+      if (e.target === modalMask) closeModal(null)
+    })
+
+    /* 切歌单：可见的那二十来行各自翻一下，翻出 100ms + 翻入 110ms
+       两条实测约束决定了这个写法：
+       1. 不给 #main / #list 加 transform —— 容器级 transform 会让浏览器为全部 513 行
+          做分层（实测 Layerize 314ms）；transform 只落在行上时是 30ms。
+       2. .row 上有 content-visibility: auto，视口外的行不参与布局和绘制，
+          513 行的渲染成本从 ~380ms 降到 ~70ms。
+       范围取「可见区上下各扩 6 行」：切换时如果顺手滚了滚轮，滚到的那几行也已经
+       在动画范围里，不会露出没翻过的内容。 */
+    const FLIP_OUT_MS = 55       // 单行压扁的时长
+    const FLIP_IN_MS = 55        // 单行展开的时长
+    const FLIP_STAGGER = 8       // 相邻行的错峰，逐行感就靠这个
+    const FLIP_BUFFER_ROWS = 6
+    const FLIP_ROW_H = 54
+
+    /* 当前可见区上下各扩 6 行的 .row —— 这才是真正参与动画的元素 */
+    function flipTargetRows () {
+      const scroller = document.querySelector('.list-scroll')
+      const rows = [...document.querySelectorAll('#list .row')]
+      if (!scroller || !rows.length) return []
+      const first = Math.floor(scroller.scrollTop / FLIP_ROW_H)
+      const span = Math.ceil(scroller.clientHeight / FLIP_ROW_H)
+      const from = Math.max(0, first - FLIP_BUFFER_ROWS)
+      const to = Math.min(rows.length, first + span + FLIP_BUFFER_ROWS)
+      return rows.slice(from, to)
+    }
+
+    /* 一整段错峰动画要等多久：最后一行自己的时长 + 它排到的延迟 */
+    function flipTotalMs (count, duration) {
+      return duration + FLIP_STAGGER * Math.max(0, count - 1)
+    }
+
+    let listFlipping = false
+    /* opts.focusPath：切过去之后要定位到的那首歌（搜索跳转用）。
+       有这个值时，滚动位置会在**翻入之前**就对准它 —— 这样翻入看到的就是目标位置，
+       不用翻完再滚 0.8 秒（那会让整段变成 1.6 秒，太拖）。 */
+    async function flipSwitchPlaylist (id, opts) {
+      if (listFlipping || id === currentPlaylistId) return
+      listFlipping = true
+      try {
+        // 1. 翻出：从上往下逐行压扁
+        const outRows = flipTargetRows()
+        outRows.forEach((r, i) => {
+          r.style.transitionDelay = `${i * FLIP_STAGGER}ms`
+          r.classList.add('flip-out')
+        })
+        await new Promise(r => setTimeout(r, flipTotalMs(outRows.length, FLIP_OUT_MS)))
+
+        // 2. 换内容。视口外的四百多行由 content-visibility: auto 挡掉
+        currentPlaylistId = id
+        renderAll()
+
+        // 2.5 先把滚动位置对准目标歌，翻入的起点就是它
+        if (opts && opts.focusPath) {
+          const idx = currentSongs().findIndex(it => it.path === opts.focusPath)
+          const scroller = document.querySelector('.list-scroll')
+          if (idx >= 0 && scroller) {
+            scroller.scrollTop = Math.max(0, idx * FLIP_ROW_H - scroller.clientHeight / 2 + FLIP_ROW_H / 2)
+          }
+        }
+
+        // 3. 新内容先无过渡地摆成压扁状态，再强制一次布局把起点固化
+        const inRows = flipTargetRows()
+        if (inRows.length) {
+          inRows.forEach(r => r.classList.add('flip-hidden'))
+          const scroller = document.querySelector('.list-scroll')
+          if (scroller) void scroller.offsetHeight
+
+          // 4. 下一帧再展开，否则两次 class 变更会在同一帧里合并，看不到过渡
+          await new Promise(r => requestAnimationFrame(r))
+          inRows.forEach((r, i) => {
+            r.classList.remove('flip-hidden')
+            r.style.transitionDelay = `${i * FLIP_STAGGER}ms`
+            r.classList.add('flip-in')
+          })
+          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS)))
+          inRows.forEach(r => {
+            r.classList.remove('flip-in')
+            r.style.transitionDelay = ''
+          })
+        }
+
+        // 5. 翻完之后淡亮目标那一行
+        if (opts && opts.focusPath) {
+          const idx = currentSongs().findIndex(it => it.path === opts.focusPath)
+          const row = idx >= 0 ? listEl.querySelectorAll('.row')[idx] : null
+          if (row) flashRow(row)
+        }
+
+        // 旧 DOM 可能已经被 renderAll 换掉了，这里只是兜底
+        outRows.forEach(r => {
+          r.classList.remove('flip-out')
+          r.style.transitionDelay = ''
+        })
+      } finally {
+        listFlipping = false
+      }
+    }
+
+    /* ---------- 歌单操作 ---------- */
+    async function createPlaylist () {
+      const name = await openPrompt({ title: '创建歌单', placeholder: '歌单名称' })
+      if (!name) return
+      playlists.push({ id: uid(), name, songs: [], pinned: [], added: [], sort: 'added' })
+      await savePlaylists()
+      renderAll()
+    }
+
+    async function renamePlaylist (id) {
+      const pl = getPlaylist(id)
+      if (!pl) return
+      const name = await openPrompt({ title: '重命名歌单', value: pl.name })
+      if (!name) return
+      pl.name = name
+      await savePlaylists()
+      renderAll()
+    }
+
+    async function deletePlaylist (id) {
+      const pl = getPlaylist(id)
+      if (!pl || pl.isDefault) return
+      const ok = await openConfirm({ title: '删除歌单', text: `确定删除「${pl.name}」吗？歌单里的歌曲不会从曲库删除。`, okText: '删除' })
+      if (!ok) return
+      playlists = playlists.filter(p => p.id !== id)
+      if (currentPlaylistId === id) currentPlaylistId = 'library'
+      if (playingPlaylistId === id) playingPlaylistId = 'library'
+      await savePlaylists()
+      renderAll()
+    }
+
+    function playFromFirst (id) {
+      const pl = getPlaylist(id)
+      if (!pl) return
+      const songs = songsOf(pl)
+      if (!songs.length) return
+      currentPlaylistId = id
+      renderAll()
+      play(songs[0], id)
+    }
+
+    function resumePlaylist (id) {
+      const pl = getPlaylist(id)
+      if (!pl) return
+      const songs = songsOf(pl)
+      if (!songs.length) return
+      currentPlaylistId = id
+      renderAll()
+      const last = songs.find(it => it.path === pl.lastPlayed)
+      play(last || songs[0], id)
+    }
+
+    function showPlMenu (id, x, y) {
+      hideAllMenus()
+      const pl = getPlaylist(id)
+      if (!pl) return
+      menuTargetId = id
+      plMoreMenu.querySelectorAll('.menu-item').forEach(el => {
+        el.style.display = (pl.isDefault && el.dataset.act === 'delete') ? 'none' : ''
+      })
+      placeMenu(plMoreMenu, x, y)
+    }
+
+    function placeMenu (menu, x, y) {
+      menu.classList.add('show')
+      const rect = menu.getBoundingClientRect()
+      let left = x
+      let top = y
+      if (left + rect.width > window.innerWidth - 8) left = window.innerWidth - rect.width - 8
+      if (top + rect.height > window.innerHeight - 8) top = window.innerHeight - rect.height - 8
+      if (left < 8) left = 8
+      if (top < 8) top = 8
+      menu.style.left = left + 'px'
+      menu.style.top = top + 'px'
+    }
+
+    function hideAllMenus () {
+      plMoreMenu.classList.remove('show')
+      songMoreMenu.classList.remove('show')
+      addToMenu.classList.remove('show')
+    }
+
+    /* ---------- 歌曲操作 ---------- */
+    function handleRowAction (btn, songs) {
+      const row = btn.closest('.row')
+      const item = songs[Number(row.dataset.index)]
+      if (!item) return
+      const act = btn.dataset.act
+      if (act === 'add') showAddToMenu(item.path, btn)
+      else if (act === 'remove') removeSong(item.path)
+      else if (act === 'more') showSongMenu(item.path, btn)
+    }
+
+    function showAddToMenu (paths, btn) {
+      const list = Array.isArray(paths) ? paths : [paths]
+      hideAllMenus()
+      addToPaths = list
+      const targets = playlists.filter(p => !p.isDefault)
+      if (!targets.length) {
+        addToMenu.innerHTML = '<div class="search-empty">还没有其他歌单，先在左侧创建一个</div>'
+      } else {
+        addToMenu.innerHTML = targets.map(p => {
+          const has = list.filter(x => p.songs.includes(x)).length
+          const all = has === list.length
+          const mark = all ? '　✓' : (has ? `　${has}/${list.length}` : '')
+          return `<div class="menu-item${all ? ' active' : ''}" data-id="${p.id}">${escapeHtml(p.name)}${mark}</div>`
+        }).join('')
+      }
+      const rect = btn.getBoundingClientRect()
+      placeMenu(addToMenu, rect.right - 160, rect.bottom + 6)
+    }
+
+    function showSongMenu (path, btn) {
+      hideAllMenus()
+      menuSongPath = path
+      const pl = getPlaylist(currentPlaylistId)
+      const topItem = songMoreMenu.querySelector('[data-act="top"]')
+      if (topItem) {
+        topItem.style.display = (pl && pl.isDefault) ? 'none' : ''
+        topItem.textContent = (pl && pl.pinned.includes(path)) ? '取消置顶' : '置顶'
+      }
+      const rect = btn.getBoundingClientRect()
+      placeMenu(songMoreMenu, rect.right - 150, rect.bottom + 6)
+    }
+
+    async function removeSong (path) {
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      const ok = await openConfirm({
+        title: '删除歌曲',
+        text: '确定从本歌单中删除这首歌吗？其他歌单里的这首歌不受影响。',
+        okText: '删除'
+      })
+      if (!ok) return
+      pl.songs = pl.songs.filter(p => p !== path)
+      pl.pinned = pl.pinned.filter(p => p !== path)
+      pl.added = pl.added.filter(p => p !== path)
+      await savePlaylists()
+      renderMain()
+    }
+
+    function enqueueNext (path) {
+      if (!path) return
+      // 第一次插队时记下「当时在播的那首」，队列走完从这里接着往下
+      if (!nextQueue.length && currentPath) queueAnchor = currentPath
+      if (!nextQueue.includes(path)) nextQueue.push(path)
+    }
+
+    /* ---------- 「添加歌曲」卡片 ---------- */
+
+    /* 某个歌单里「当前歌单尚未收录」的歌，可按关键词过滤 */
+    function pickerSongsFor (id, query) {
+      const cur = getPlaylist(currentPlaylistId)
+      const pl = getPlaylist(id)
+      if (!cur || !pl) return []
+      const q = String(query || '').trim().toLowerCase()
+      const curSongs = new Set(cur.songs || [])
+      return songsOf(pl)
+        .filter(it => !curSongs.has(it.path))
+        .filter(it => !q || ((it.name || '') + ' ' + (it.artist || '')).toLowerCase().includes(q))
+    }
+
+    function pickerGroups (query) {
+      const out = []
+      for (const pl of playlists) {
+        if (pl.id === currentPlaylistId) continue
+        const songs = pickerSongsFor(pl.id, query)
+        if (!songs.length) continue
+        out.push({ pl, songs })
+      }
+      return out
+    }
+
+    function pkSongHtml (it) {
+      const name = escapeHtml(it.name)
+      const artist = escapeHtml(it.artist || '—')
+      const act = pickerActivePath === it.path ? ' act' : ''
+      return `<div class="pk-song${act}" data-path="${escapeHtml(it.path)}">
+        <button class="pk-add" title="加入本歌单">+</button>
+        <span class="pk-t" title="${name}">${name}</span>
+        <span class="pk-a" title="${artist}">${artist}</span>
+      </div>`
+    }
+
+    /* 单击某首歌：只让这一首保持「加高醒目」，点别的自动换过去 */
+    function setPickerActive (path) {
+      pickerActivePath = path
+      pickerBody.querySelectorAll('.pk-song').forEach(el => {
+        el.classList.toggle('act', el.dataset.path === path)
+      })
+    }
+
+    const PK_MAX = 400
+
+    function pkSongsHtml (songs) {
+      const shown = songs.slice(0, PK_MAX)
+      const rest = songs.length - shown.length
+      return shown.map(pkSongHtml).join('') +
+        (rest > 0 ? `<div class="pk-more">还有 ${rest} 首未显示，用上方搜索框缩小范围</div>` : '')
+    }
+
+    function renderPicker () {
+      const q = pickerSearch.value.trim()
+      const groups = pickerGroups(q)
+
+      if (!groups.length) {
+        let msg
+        if (q) msg = '没有匹配的歌曲'
+        else if (!libraryItems.length) msg = '还没有歌曲<br>先点顶栏的「本地音乐」选一个文件夹'
+        else msg = '这个歌单已经收录了所有歌'
+        pickerBody.innerHTML = `<div class="pk-empty">${msg}</div>`
+        return
+      }
+
+      pickerBody.innerHTML = groups.map(({ pl, songs }) => {
+        const open = pickerExpanded.has(pl.id) || !!q
+        return `<div class="pk-group${open ? ' open' : ''}" data-id="${pl.id}">
+          <div class="pk-group-head">
+            <span class="pk-arrow">▶</span>
+            <span class="pk-name">${escapeHtml(pl.name)}</span>
+            <span class="pk-count">${songs.length}</span>
+          </div>
+          <div class="pk-songs"><div class="pk-songs-inner">${open ? pkSongsHtml(songs) : ''}</div></div>
+        </div>`
+      }).join('')
+    }
+
+    function togglePickerGroup (id) {
+      const g = pickerBody.querySelector(`.pk-group[data-id="${id}"]`)
+      if (!g) return
+      if (g.classList.contains('open')) {
+        g.classList.remove('open')
+        pickerExpanded.delete(id)
+        return
+      }
+      const inner = g.querySelector('.pk-songs-inner')
+      if (inner && !inner.querySelector('.pk-song')) {
+        inner.innerHTML = pkSongsHtml(pickerSongsFor(id, pickerSearch.value))
+      }
+      g.classList.add('open')
+      pickerExpanded.add(id)
+    }
+
+    function openPicker () {
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      pickerOpen = true
+      pickerOwnerId = pl.id
+      pickerDirty = false
+      pickerExpanded.clear()
+      pickerActivePath = null
+      pickerSearch.value = ''
+      renderPicker()
+      document.querySelector('main').classList.add('picker-open')
+      addSongBtn.textContent = '−'
+      addSongBtn.title = '收起'
+      pickerSearch.focus()
+    }
+
+    function closePicker () {
+      if (!pickerOpen) return
+      pickerOpen = false
+      pickerOwnerId = null
+      document.querySelector('main').classList.remove('picker-open')
+      addSongBtn.textContent = '+'
+      addSongBtn.title = '往歌单添加歌曲'
+      pickerSearch.value = ''
+      pickerActivePath = null
+      // 加过歌才刷新列表，没加过就不动滚动位置
+      if (pickerDirty) {
+        pickerDirty = false
+        renderMain()
+      }
+    }
+
+    function togglePicker () {
+      if (pickerOpen) closePicker()
+      else openPicker()
+    }
+
+    /* 加入本歌单：先写数据，再让这一行翻转消失、下方滑动补位 */
+    async function pickerAdd (path, rowEl) {
+      const cur = getPlaylist(currentPlaylistId)
+      if (!cur || cur.isDefault) return
+      if ((cur.songs || []).includes(path)) return
+
+      if (pickerActivePath === path) pickerActivePath = null
+      freshPaths.add(path)
+      cur.songs.push(path)
+      if (!cur.added.includes(path)) cur.added.push(path)
+      pickerDirty = true
+      savePlaylists()
+
+      songCountEl.textContent = `${songsOf(cur).length} 首`
+
+      const group = rowEl.closest('.pk-group')
+      rowEl.classList.add('leaving')
+      setTimeout(() => rowEl.classList.add('gone'), 280)
+      setTimeout(() => {
+        rowEl.remove()
+        if (group) {
+          // 用真实数据算，不能数 DOM —— 分组可能只渲染了前 PK_MAX 条
+          const realLeft = pickerSongsFor(group.dataset.id, pickerSearch.value).length
+          const cnt = group.querySelector('.pk-count')
+          if (cnt) cnt.textContent = String(realLeft)
+          if (!realLeft) group.remove()
+        }
+        if (!pickerBody.querySelector('.pk-group')) {
+          pickerBody.innerHTML = '<div class="pk-empty">这个歌单已经收录了所有歌</div>'
+        }
+      }, 620)
+    }
+
+    pickerBody.addEventListener('click', e => {
+      const addBtn = e.target.closest('.pk-add')
+      if (addBtn) {
+        e.stopPropagation()
+        const row = addBtn.closest('.pk-song')
+        if (row) pickerAdd(row.dataset.path, row)
+        return
+      }
+      // 单击某一首歌：加高醒目（同一时间只有一首）
+      const songRow = e.target.closest('.pk-song')
+      if (songRow) {
+        setPickerActive(songRow.dataset.path)
+        return
+      }
+      const head = e.target.closest('.pk-group-head')
+      if (head) {
+        const g = head.closest('.pk-group')
+        if (g) togglePickerGroup(g.dataset.id)
+      }
+    })
+
+    /* 双击某一首歌：同样等于把它加入本歌单 */
+    pickerBody.addEventListener('dblclick', e => {
+      const row = e.target.closest('.pk-song')
+      if (!row) return
+      if (e.target.closest('.pk-add')) return
+      pickerAdd(row.dataset.path, row)
+    })
+
+    pickerSearch.addEventListener('input', () => {
+      clearTimeout(pickerTimer)
+      pickerTimer = setTimeout(renderPicker, 140)
+    })
+
+    pickerSearch.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        if (pickerSearch.value) {
+          pickerSearch.value = ''
+          renderPicker()
+        }
+      }
+    })
+
+    /* ---------- 持久化 ---------- */
+    async function savePlaylists () {
+      await window.player.setSettings({
+        playlists: playlists.map(p => ({
+          id: p.id,
+          name: p.name,
+          isDefault: !!p.isDefault,
+          kind: p.kind || (p.isDefault ? 'library' : ''),
+          songs: p.songs || [],
+          pinned: p.pinned || [],
+          added: p.added || [],
+          sort: p.sort || 'added',
+          lastPlayed: p.lastPlayed || null
+        })),
+        currentPlaylistId
+      })
+    }
+
+    /* ---------- 加载 ---------- */
+    async function loadFolder (dir) {
+      pathEl.textContent = dir
+      pathEl.title = dir
+      pickBtn.classList.add('disabled')
+      nowTitle.textContent = '扫描中…'
+      const started = Date.now()
+      try {
+        const list = await window.player.scanFolder(dir)
+        libraryItems = list
+        searchEl.value = ''
+        searchPanel.classList.remove('show')
+        renderAll()
+        if (!currentPath) nowTitle.textContent = '—'
+        console.log(`[render] ${list.length} 首，用时 ${Date.now() - started} ms`)
+      } catch (err) {
+        nowTitle.textContent = '扫描失败：' + err.message
+      } finally {
+        pickBtn.classList.remove('disabled')
+      }
+    }
+
+    pickBtn.onclick = async () => {
+      const dir = await window.player.selectFolder()
+      if (!dir) return
+      await window.player.setSettings({ lastFolder: dir })
+      await loadFolder(dir)
+    }
+
+    /* ---------- 事件 ---------- */
+    searchEl.addEventListener('input', showSearchPanel)
+    searchEl.addEventListener('focus', showSearchPanel)
+    /* 面板收起后搜索词还留着，再点一下搜索框把结果叫回来。
+       此时 focus 不会重复触发（框一直没失焦），所以必须挂 click。 */
+    searchEl.addEventListener('click', () => {
+      if (!searchEl.value.trim()) return
+      if (searchPanel.classList.contains('show')) return
+      showSearchPanel()
+    })
+    searchEl.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        searchEl.value = ''
+        searchPanel.classList.remove('show')
+      }
+    })
+
+    searchPanel.addEventListener('click', e => {
+      // 往回翻（第 2 页起才有）
+      const back = e.target.closest('.slot-back')
+      if (back) { shiftSlotsPage(back.closest('.search-item'), -1); return }
+      // 往后翻（不是最后一页才有）
+      const more = e.target.closest('.slot-more')
+      if (more) { shiftSlotsPage(more.closest('.search-item'), 1); return }
+      const slot = e.target.closest('.slot')
+      if (slot) {
+        if (slot.dataset.pl && slot.dataset.path) jumpToPlaylist(slot.dataset.pl, slot.dataset.path)
+        return
+      }
+      const item = e.target.closest('.search-item')
+      if (!item) return
+      jumpToSong(item.dataset.path)
+    })
+
+    /* 悬停到第 2 块及以后时，把歌名收窄到「前一块的右边界」，
+       给那一块浮现的「跳转至：歌单名」腾地方。
+       悬停第 1 块（曲库，没有提示文字）或 ⋯ 时，歌名恢复全宽。
+       这样长歌名平时能完整显示，只在需要让位时才被截断。 */
+    searchPanel.addEventListener('mouseover', e => {
+      const slot = e.target.closest('.slot')
+      const item = slot && slot.closest('.search-item')
+      if (!item) return
+      const slots = [...item.querySelectorAll('.slot')]
+      const idx = slots.indexOf(slot)
+      // 别的行全部恢复默认
+      searchPanel.querySelectorAll('.search-item').forEach(el => {
+        if (el !== item) el.style.removeProperty('--name-max')
+      })
+      if (idx <= 0 || slot.classList.contains('slot-more')) {
+        item.style.removeProperty('--name-max')
+        return
+      }
+      const prevRight = slots[idx - 1].getBoundingClientRect().right
+      const itemLeft = item.getBoundingClientRect().left
+      item.style.setProperty('--name-max', Math.max(56, prevRight - itemLeft - 12) + 'px')
+    })
+
+    searchPanel.addEventListener('mouseleave', () => {
+      searchPanel.querySelectorAll('.search-item').forEach(el => el.style.removeProperty('--name-max'))
+    })
+
+    /* 窗口宽度变了，板块的 left/width 要重算（面板宽度跟着搜索框走） */
+    let slotsResizeRaf = 0
+    window.addEventListener('resize', () => {
+      if (!searchPanel.classList.contains('show')) return
+      cancelAnimationFrame(slotsResizeRaf)
+      slotsResizeRaf = requestAnimationFrame(() => {
+        searchPanel.querySelectorAll('.search-item').forEach(el => layoutSlots(el, false))
+      })
+    })
+
+    /* 右键同理：卡片打开时，右键外部也只收卡片（不弹菜单、不展开行） */
+    document.addEventListener('contextmenu', e => {
+      if (!pickerOpen) return
+      if (e.target.closest('#pickerPanel')) return
+      if (e.target.closest('#addSongBtn')) return
+      if (e.target.closest('footer')) return
+      if (e.target.closest('.side-player')) return
+      e.preventDefault()
+      e.stopPropagation()
+      closePicker()
+    }, true)
+
+    /* 卡片打开时：卡片以外的点击只用来收卡片，不执行被点区域原本的操作。
+       这样「切歌单」和「卡片关闭」永远不会同时发生，也不会误触列表里的歌。 */
+    document.addEventListener('click', e => {
+      if (!pickerOpen) return
+      if (e.target.closest('#pickerPanel')) return
+      if (e.target.closest('#addSongBtn')) return
+      // 底栏 + 左下角耳机槽是同一个 L 形区域，放行（播放控制随时可用）
+      if (e.target.closest('footer')) return
+      if (e.target.closest('.side-player')) return
+      e.stopPropagation()
+      e.preventDefault()
+      closePicker()
+    }, true)
+
+    document.addEventListener('click', e => {
+      // 点任意处，新加入歌的提亮消失
+      if (freshPaths.size) {
+        freshPaths.clear()
+        listEl.querySelectorAll('.row.fresh').forEach(el => el.classList.remove('fresh'))
+      }
+      if (!e.target.closest('.search-wrap')) searchPanel.classList.remove('show')
+      if (!e.target.closest('.mode-wrap')) modeMenu.classList.remove('show')
+      if (!e.target.closest('.pl-more') && !e.target.closest('#plMoreMenu')) plMoreMenu.classList.remove('show')
+      if (!e.target.closest('.row-act') && !e.target.closest('#songMoreMenu') && !e.target.closest('#addToMenu')) {
+        songMoreMenu.classList.remove('show')
+        addToMenu.classList.remove('show')
+      }
+      // 点列表以外的任何地方：退出批量模式、收起展开的按钮
+      if (batchStage && !e.target.closest('#list')) exitBatch()
+      if (openActsPath && !e.target.closest('.row')) setActsOpen(null)
+    })
+
+    document.addEventListener('contextmenu', e => {
+      if (batchStage && !e.target.closest('#list')) exitBatch()
+      if (openActsPath && !e.target.closest('.row')) setActsOpen(null)
+    })
+
+    listEl.addEventListener('click', e => {
+      // 表头：批量操作按钮 / 井号
+      const batchBtn = e.target.closest('.head-act')
+      if (batchBtn) {
+        e.stopPropagation()
+        doBatchAction(batchBtn.dataset.batch)
+        return
+      }
+      const hashBtn = e.target.closest('.head-hash')
+      if (hashBtn) {
+        e.stopPropagation()
+        cycleBatch()
+        return
+      }
+
+      const actBtn = e.target.closest('.row-act')
+      if (actBtn) {
+        if (actBtn.disabled) return
+        e.stopPropagation()
+        handleRowAction(actBtn, currentSongs())
+        return
+      }
+      const row = e.target.closest('.row')
+      if (!row) return
+      const songs = currentSongs()
+      const item = songs[Number(row.dataset.index)]
+      if (!item) return
+
+      // 批量模式：点歌就是选中 / 取消
+      if (batchStage) {
+        togglePick(item.path)
+        return
+      }
+
+      // 有行展开时，左键点任何一行都先收回
+      if (openActsPath) {
+        const wasThisRow = openActsPath === item.path
+        setActsOpen(null)
+        if (wasThisRow) return
+      }
+      setSelected(item.path)
+    })
+
+    listEl.addEventListener('dblclick', e => {
+      if (batchStage) return
+      const row = e.target.closest('.row')
+      if (!row) return
+      if (openActsPath) setActsOpen(null)
+      const item = currentSongs()[Number(row.dataset.index)]
+      if (!item) return
+      // 双击正在播的那首：暂停 / 继续，而不是从头重播
+      if (item.path === currentPath && audio.src) {
+        if (audio.paused) audio.play().catch(() => {})
+        else audio.pause()
+        return
+      }
+      play(item, currentPlaylistId)
+    })
+
+    /* 右键某一行：这一行的「时长」绕水平轴翻转成 + − ⋯；同一时间只有一行展开 */
+    listEl.addEventListener('contextmenu', e => {
+      const row = e.target.closest('.row')
+      if (!row) return
+      e.preventDefault()
+      if (batchStage) return
+      const item = currentSongs()[Number(row.dataset.index)]
+      if (!item) return
+      setActsOpen(openActsPath === item.path ? null : item.path)
+    })
+
+    /* 歌曲拖动排序 */
+    listEl.addEventListener('dragstart', e => {
+      if (batchStage) { e.preventDefault(); return }
+      const row = e.target.closest('.row')
+      if (!row) return
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) { e.preventDefault(); return }
+      if (e.target.closest('.row-act')) { e.preventDefault(); return }
+      const songs = currentSongs()
+      const item = songs[Number(row.dataset.index)]
+      if (!item) { e.preventDefault(); return }
+      dragSongPath = item.path
+      row.classList.add('dragging')
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('text/plain', item.path)
+    })
+
+    listEl.addEventListener('dragover', e => {
+      if (!dragSongPath) return
+      const row = e.target.closest('.row')
+      if (!row) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      const rect = row.getBoundingClientRect()
+      // 落点在行的下半部分就插到它后面，上半部分插到它前面——和提示线一致
+      dragDropAfter = e.clientY > rect.top + rect.height / 2
+      listEl.querySelectorAll('.row').forEach(el => el.classList.remove('drop-before', 'drop-after'))
+      row.classList.add(dragDropAfter ? 'drop-after' : 'drop-before')
+    })
+
+    listEl.addEventListener('dragleave', e => {
+      const row = e.target.closest('.row')
+      if (row) row.classList.remove('drop-before', 'drop-after')
+    })
+
+    listEl.addEventListener('drop', async e => {
+      if (!dragSongPath) return
+      const row = e.target.closest('.row')
+      if (!row) return
+      e.preventDefault()
+      const pl = getPlaylist(currentPlaylistId)
+      const songs = currentSongs()
+      const targetPath = songs[Number(row.dataset.index)]?.path
+      const moving = dragSongPath
+      const after = dragDropAfter
+      dragSongPath = null
+      listEl.querySelectorAll('.row').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
+      if (!pl || pl.isDefault || !targetPath || targetPath === moving) return
+
+      const from = pl.songs.indexOf(moving)
+      if (from < 0) return
+      pl.songs.splice(from, 1)
+      const to = pl.songs.indexOf(targetPath)
+      const at = to < 0 ? pl.songs.length : to + (after ? 1 : 0)
+      pl.songs.splice(at, 0, moving)
+      // 手动拖动 = 自动置顶 + 位置锁定（第 30 条）
+      if (!pl.pinned.includes(moving)) pl.pinned.push(moving)
+
+      await savePlaylists()
+      renderMain()
+    })
+
+    listEl.addEventListener('dragend', () => {
+      dragSongPath = null
+      dragDropAfter = false
+      listEl.querySelectorAll('.row').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
+    })
+
+    playBtn.onclick = () => {
+      if (!audio.src) {
+        const item = currentSongs().find(it => it.path === selectedPath)
+        if (item) play(item, currentPlaylistId)
+        return
+      }
+      if (audio.paused) audio.play()
+      else audio.pause()
+    }
+
+    prevBtn.onclick = prev
+    nextBtn.onclick = next
+
+    /* ---------- 右下角「播放列表」 ---------- */
+    const queueBtn = document.getElementById('queueBtn')
+    const queueMenu = document.getElementById('queueMenu')
+    const queueList = document.getElementById('queueList')
+    const queuePlName = document.getElementById('queuePlName')
+
+    queueBtn.innerHTML = `<svg ${SVG_ATTR}><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>`
+
+    /* 列出当前「播放来源歌单」的歌曲，正在播的那首高亮。
+       **随机模式下按预生成的 shuffleSeq 排**，这样能看出「接下来播什么」；
+       列表模式就按歌单原顺序。 */
+    function renderQueue () {
+      const pl = getPlaylist(playingPlaylistId) || getPlaylist('library')
+      const songs = songsOf(pl)
+      queuePlName.textContent = pl ? pl.name : '曲库'
+      if (!songs.length) {
+        queueList.innerHTML = '<div class="search-empty">这个歌单还没有歌</div>'
+        return
+      }
+      let list = songs
+      if (playMode === 'shuffle') {
+        ensureShuffleSeq(songs)
+        const byPath = new Map(songs.map(s => [s.path, s]))
+        const ordered = shuffleSeq.map(p => byPath.get(p)).filter(Boolean)
+        if (ordered.length === songs.length) list = ordered
+      }
+      queueList.innerHTML = list.map(it => `
+        <div class="queue-item${it.path === currentPath ? ' playing' : ''}" data-path="${escapeHtml(it.path)}">
+          <span class="qi-name">${escapeHtml(it.name)}</span>
+          <span class="qi-artist">${escapeHtml(it.artist || '')}</span>
+        </div>`).join('')
+    }
+
+    queueBtn.onclick = e => {
+      e.stopPropagation()
+      const show = !queueMenu.classList.contains('show')
+      queueMenu.classList.toggle('show', show)
+      if (!show) return
+      renderQueue()
+      const cur = queueList.querySelector('.queue-item.playing')
+      if (cur) cur.scrollIntoView({ block: 'center' })
+    }
+
+    queueList.onclick = e => {
+      const row = e.target.closest('.queue-item')
+      if (!row) return
+      const songs = songsOf(getPlaylist(playingPlaylistId))
+      const it = songs.find(s => s.path === row.dataset.path)
+      if (it) play(it, playingPlaylistId)
+      queueMenu.classList.remove('show')
+    }
+
+    document.addEventListener('click', e => {
+      if (!queueMenu.classList.contains('show')) return
+      if (e.target.closest('#queueMenu') || e.target.closest('#queueBtn')) return
+      queueMenu.classList.remove('show')
+    })
+
+    modeBtn.onclick = e => {
+      e.stopPropagation()
+      modeMenu.classList.toggle('show')
+    }
+
+    modeMenu.addEventListener('click', async e => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
+      playMode = item.dataset.mode
+      // 切进随机模式时立刻洗一轮，这样「下一首」从此刻起就是确定的
+      if (playMode === 'shuffle') {
+        rebuildShuffleSeq(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), currentPath)
+      }
+      updateModeButton()
+      modeMenu.classList.remove('show')
+      await window.player.setSettings({ playMode })
+    })
+
+    function updateModeButton () {
+      const meta = MODE_META[playMode]
+      modeBtn.innerHTML = meta.icon
+      modeBtn.title = meta.title
+      modeBtn.classList.toggle('active', playMode !== 'list')
+      modeMenu.querySelectorAll('.menu-item').forEach(el => {
+        el.classList.toggle('active', el.dataset.mode === playMode)
+      })
+    }
+
+    audio.onplay = () => { playBtn.classList.add('playing'); hpWrap.classList.add('playing'); waveLive.classList.add('playing') }
+    audio.onpause = () => { playBtn.classList.remove('playing'); hpWrap.classList.remove('playing'); waveLive.classList.remove('playing') }
+    audio.onended = () => {
+      playBtn.classList.remove('playing')
+      hpWrap.classList.remove('playing')
+      if (loopOnePath && currentPath === loopOnePath) {
+        audio.currentTime = 0
+        audio.play()
+        return
+      }
+      if (playMode === 'single') {
+        audio.currentTime = 0
+        audio.play()
+      } else {
+        next()
+      }
+    }
+    audio.onloadedmetadata = () => {
+      totalEl.textContent = fmtDuration(audio.duration)
+    }
+    audio.ontimeupdate = () => {
+      curEl.textContent = fmtDuration(audio.currentTime)
+      if (audio.duration) {
+        const p = (audio.currentTime / audio.duration) * 100
+        seekEl.value = String(Math.round(p * 10))
+        setWaveProgress(p)
+      }
+    }
+
+    seekEl.oninput = () => {
+      if (audio.duration) {
+        audio.currentTime = (Number(seekEl.value) / 1000) * audio.duration
+        setWaveProgress(Number(seekEl.value) / 10)
+      }
+    }
+
+    volEl.oninput = () => {
+      audio.volume = Number(volEl.value)
+      document.getElementById('volIcon').textContent = audio.volume === 0 ? '🔇' : '🔊'
+    }
+
+    addPlaylistBtn.onclick = createPlaylist
+    locateBtn.onclick = locateCurrent
+    document.getElementById('topBtn').onclick = () => {
+      document.getElementById('main').scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    document.getElementById('nextUngBtn').onclick = locateNextUngrouped
+
+    /* 所有按钮：按下缩小、松开回弹 */
+    document.addEventListener('pointerdown', e => {
+      const btn = e.target.closest('button:not([disabled]), .brand')
+      if (btn) btn.classList.add('pressing')
+    }, true)
+    const clearPressing = () => {
+      document.querySelectorAll('.pressing').forEach(el => el.classList.remove('pressing'))
+    }
+    document.addEventListener('pointerup', clearPressing, true)
+    document.addEventListener('pointercancel', clearPressing, true)
+
+    playlistList.addEventListener('click', e => {
+      const moreBtn = e.target.closest('.pl-more')
+      if (moreBtn) {
+        e.stopPropagation()
+        const rect = moreBtn.getBoundingClientRect()
+        showPlMenu(moreBtn.dataset.id, rect.left, rect.bottom + 6)
+        return
+      }
+      const item = e.target.closest('.pl-item')
+      if (!item) return
+      flipSwitchPlaylist(item.dataset.id)
+    })
+
+    playlistList.addEventListener('contextmenu', e => {
+      const item = e.target.closest('.pl-item')
+      if (!item) return
+      e.preventDefault()
+      showPlMenu(item.dataset.id, e.clientX, e.clientY)
+    })
+
+    plMoreMenu.addEventListener('click', async e => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
+      const id = menuTargetId
+      plMoreMenu.classList.remove('show')
+      const act = item.dataset.act
+      if (act === 'rename') await renamePlaylist(id)
+      else if (act === 'delete') await deletePlaylist(id)
+      else if (act === 'play-first') playFromFirst(id)
+      else if (act === 'resume') resumePlaylist(id)
+    })
+
+    songMoreMenu.addEventListener('click', async e => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
+      e.stopPropagation()
+      const act = item.dataset.act
+      const path = menuSongPath
+      songMoreMenu.classList.remove('show')
+      if (act === 'top') await togglePin(path)
+      else if (act === 'next') enqueueNext(path)
+      else if (act === 'loop') {
+        const it = libraryItems.find(x => x.path === path)
+        if (it) play(it, currentPlaylistId, true)
+      }
+    })
+
+    addToMenu.addEventListener('click', async e => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
+      e.stopPropagation()
+      const pl = getPlaylist(item.dataset.id)
+      if (pl && addToPaths.length) {
+        // 再点一次已经在里面的歌单 = 退出来
+        const allIn = addToPaths.every(x => pl.songs.includes(x))
+        if (allIn) {
+          pl.songs = pl.songs.filter(x => !addToPaths.includes(x))
+          pl.pinned = (pl.pinned || []).filter(x => !addToPaths.includes(x))
+          pl.added = (pl.added || []).filter(x => !addToPaths.includes(x))
+        } else {
+          addToPaths.forEach(path => {
+            if (!pl.songs.includes(path)) pl.songs.push(path)
+            if (!pl.added.includes(path)) pl.added.push(path)
+          })
+        }
+        await savePlaylists()
+        renderMain()
+        refreshAddToMarks()
+      }
+      // 菜单不关：可以接着点另一个歌单
+    })
+
+    /* 加完一个歌单后刷新菜单里的「已含 n/m」标记，菜单本身不关闭 */
+    function refreshAddToMarks () {
+      addToMenu.querySelectorAll('.menu-item').forEach(el => {
+        const pl = getPlaylist(el.dataset.id)
+        if (!pl) return
+        const has = addToPaths.filter(x => pl.songs.includes(x)).length
+        const all = has === addToPaths.length
+        el.classList.toggle('active', all)
+        el.textContent = pl.name + (all ? '　✓' : (has ? `　${has}/${addToPaths.length}` : ''))
+      })
+    }
+
+    /* 拖动歌单排序 */
+    playlistList.addEventListener('dragstart', e => {
+      const item = e.target.closest('.pl-item')
+      if (!item) return
+      const pl = getPlaylist(item.dataset.id)
+      if (!pl || pl.isDefault) { e.preventDefault(); return }
+      dragSrcId = pl.id
+      item.classList.add('dragging')
+      e.dataTransfer.effectAllowed = 'move'
+    })
+
+    playlistList.addEventListener('dragover', e => {
+      const item = e.target.closest('.pl-item')
+      if (!item) return
+      const pl = getPlaylist(item.dataset.id)
+      if (!pl || pl.isDefault) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      playlistList.querySelectorAll('.pl-item').forEach(el => el.classList.remove('drag-over'))
+      item.classList.add('drag-over')
+    })
+
+    playlistList.addEventListener('dragleave', e => {
+      const item = e.target.closest('.pl-item')
+      if (item) item.classList.remove('drag-over')
+    })
+
+    playlistList.addEventListener('drop', async e => {
+      const item = e.target.closest('.pl-item')
+      if (!item || !dragSrcId) return
+      e.preventDefault()
+      const target = getPlaylist(item.dataset.id)
+      if (!target || target.isDefault) return
+      playlistList.querySelectorAll('.pl-item').forEach(el => el.classList.remove('drag-over', 'dragging'))
+
+      const from = playlists.findIndex(p => p.id === dragSrcId)
+      const to = playlists.findIndex(p => p.id === target.id)
+      if (from < 0 || to < 0 || from === to) { dragSrcId = null; return }
+
+      const [moved] = playlists.splice(from, 1)
+      playlists.splice(to, 0, moved)
+      const libIdx = playlists.findIndex(p => p.isDefault)
+      if (libIdx > 0) {
+        const [lib] = playlists.splice(libIdx, 1)
+        playlists.unshift(lib)
+      }
+      dragSrcId = null
+      await savePlaylists()
+      renderAll()
+    })
+
+    sortSelect.onchange = async () => {
+      const pl = getPlaylist(currentPlaylistId)
+      if (!pl || pl.isDefault) return
+      pl.sort = sortSelect.value
+      applySort(pl)
+      await savePlaylists()
+      renderAll()
+    }
+
+    addSongBtn.onclick = e => {
+      e.stopPropagation()
+      togglePicker()
+    }
+
+    /* 启动 */
+    ;(async () => {
+      const settings = await window.player.getSettings()
+      if (settings.playMode && MODES.includes(settings.playMode)) playMode = settings.playMode
+      if (Array.isArray(settings.playlists) && settings.playlists.length) {
+        playlists = settings.playlists.map(p => ({
+          id: p.id,
+          name: p.name,
+          isDefault: !!p.isDefault,
+          kind: p.kind || (p.isDefault ? 'library' : ''),
+          songs: Array.isArray(p.songs) ? p.songs : [],
+          pinned: Array.isArray(p.pinned) ? p.pinned : [],
+          added: Array.isArray(p.added) ? p.added : (Array.isArray(p.songs) ? p.songs.slice() : []),
+          sort: p.sort || 'added',
+          lastPlayed: p.lastPlayed || null
+        }))
+      }
+      normalizePlaylists()
+      if (settings.currentPlaylistId && getPlaylist(settings.currentPlaylistId)) {
+        currentPlaylistId = settings.currentPlaylistId
+      }
+      if (getPlaylist(playingPlaylistId) === undefined) playingPlaylistId = 'library'
+      updateModeButton()
+      if (settings.lastFolder) await loadFolder(settings.lastFolder)
+      else renderAll()
+    })()
+  </script>
+</body>
+</html>
