@@ -1209,6 +1209,9 @@
     .queue-menu.show { display: block; animation: pop 150ms ease both; }
 
     .queue-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       font-size: 11px;
       color: var(--dim);
       padding: 6px 10px 8px;
@@ -1218,6 +1221,23 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
+    /* 表头的「定位到正在播放」：单曲循环式的圆点，和主列表那颗同形 */
+    .queue-locate {
+      flex: none;
+      margin-left: auto;
+      width: 22px; height: 22px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 13px;
+      line-height: 1;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      transition: color 130ms ease, background 130ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+    .queue-locate:hover { color: var(--accent); background: var(--accent-dim); }
     .queue-head span { color: var(--muted); }
 
     .queue-list { max-height: 360px; overflow-y: auto; }
@@ -1232,6 +1252,8 @@
       font-size: 12px;
     }
     .queue-item:hover { background: var(--hover); }
+    /* 单击选中：只做视觉反馈，不切歌。和「正在播放」的暖黄底区分开 */
+    .queue-item.sel { background: var(--accent-dim); }
     /* 正在播放的那首：上下各多 3px，比周围高一点，一眼能挑出来 */
     .queue-item.playing {
       color: var(--accent);
@@ -1700,7 +1722,10 @@
     <div class="queue-wrap">
       <button id="queueBtn" class="skip" title="播放列表" aria-label="播放列表"></button>
       <div class="queue-menu" id="queueMenu">
-        <div class="queue-head">播放列表 · <span id="queuePlName">—</span></div>
+        <div class="queue-head">
+          <span>播放列表 · <span id="queuePlName">—</span></span>
+          <button class="queue-locate" id="queueLocateBtn" title="定位到正在播放">◎</button>
+        </div>
         <div class="queue-list" id="queueList"></div>
       </div>
     </div>
@@ -2541,6 +2566,7 @@
 
       updatePlayingRow(prev, currentPath)
       updatePlaylistStates()
+      updateQueuePlaying(prev, currentPath)
       ensurePlayingVisible()
     }
 
@@ -3628,6 +3654,19 @@
         </div>`).join('')
     }
 
+    /* 切歌时同步队列里的「正在播放」高亮。
+       只切 class，不重建列表 —— 重建会把单击选中和滚动位置一起冲掉。 */
+    function updateQueuePlaying (prevPath, nextPath) {
+      if (!queueMenu.classList.contains('show')) return
+      queueList.querySelectorAll('.queue-item').forEach(el => {
+        const isNow = el.dataset.path === nextPath
+        el.classList.toggle('playing', isNow)
+        const bars = el.querySelector(':scope > .playing-bars')
+        if (isNow && !bars) el.insertAdjacentHTML('afterbegin', BARS)
+        else if (!isNow && bars) bars.remove()
+      })
+    }
+
     queueBtn.onclick = e => {
       // 这里原本有 e.stopPropagation()，它把事件整个掐住，document 上
       // 「点外部收歌曲菜单」的监听收不到 —— 表现就是「点 ☰ 时旧菜单不消失，
@@ -3641,13 +3680,33 @@
       if (cur) cur.scrollIntoView({ block: 'center' })
     }
 
+    /* 单击只选中，不切歌 —— 手一滑就把正在播的换掉太容易误触。
+       双击才播放 / 暂停；播完也不收面板，用户还要接着看队列。 */
     queueList.onclick = e => {
+      const row = e.target.closest('.queue-item')
+      if (!row) return
+      queueList.querySelectorAll('.queue-item.sel').forEach(el => el.classList.remove('sel'))
+      row.classList.add('sel')
+    }
+
+    queueList.ondblclick = e => {
       const row = e.target.closest('.queue-item')
       if (!row) return
       const songs = songsOf(getPlaylist(playingPlaylistId))
       const it = songs.find(s => s.path === row.dataset.path)
-      if (it) play(it, playingPlaylistId)
-      queueMenu.classList.remove('show')
+      if (!it) return
+      if (it.path === currentPath && audio.src) {
+        if (audio.paused) audio.play().catch(() => {})
+        else audio.pause()
+        return
+      }
+      play(it, playingPlaylistId)
+    }
+
+    document.getElementById('queueLocateBtn').onclick = e => {
+      e.stopPropagation()
+      const cur = queueList.querySelector('.queue-item.playing')
+      if (cur) cur.scrollIntoView({ block: 'center', behavior: 'smooth' })
     }
 
     document.addEventListener('click', e => {
