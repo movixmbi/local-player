@@ -1254,6 +1254,30 @@
     .queue-item:hover { background: var(--hover); }
     /* 单击选中：只做视觉反馈，不切歌。和「正在播放」的暖黄底区分开 */
     .queue-item.sel { background: var(--accent-dim); }
+
+    /* 右键歌曲下方拉开的那 0.5 行：三个按钮平分宽度。
+       高度从 0 展开，像抽屉；宽度不变，所以不会挤动歌名。 */
+    .queue-acts {
+      display: flex;
+      gap: 6px;
+      height: 0;
+      padding: 0 8px;
+      overflow: hidden;
+      transition: height 200ms cubic-bezier(.4, .1, .2, 1),
+                  padding 200ms cubic-bezier(.4, .1, .2, 1);
+    }
+    .queue-acts.open { height: 30px; padding: 3px 8px; }
+    .queue-acts button {
+      flex: 1;
+      border: none;
+      border-radius: 6px;
+      background: var(--panel-warm);
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .queue-acts button:hover { background: var(--accent-dim); color: var(--accent); }
     /* 正在播放的那首：上下各多 3px，比周围高一点，一眼能挑出来 */
     .queue-item.playing {
       color: var(--accent);
@@ -1883,6 +1907,9 @@
 
     /* 本次会话里刚加入当前歌单的歌：渲染时稍亮，点任意处即清空 */
     const freshPaths = new Set()
+
+    /* 本轮被跳过的歌。列表模式绕回第一首、随机模式重洗时清空 —— 所以它是「本轮」而不是永久。 */
+    const skippedPaths = new Set()
 
     function escapeHtml (s) {
       return String(s).replace(/[&<>"']/g, c => ({
@@ -2661,9 +2688,21 @@
         ensureShuffleSeq(songs)
         shufflePos += 1
         if (shufflePos >= shuffleSeq.length) {
-          // 一轮走完，重新洗一轮
+          // 一轮走完，重新洗一轮；跳过标记也跟着作废
           rebuildShuffleSeq(songs.map(s => s.path), currentPath)
           shufflePos = shuffleSeq.length > 1 ? 1 : 0
+          skippedPaths.clear()
+        }
+        // 跳过本轮被标记的：一路往后找，最多绕一整轮
+        let guard = 0
+        while (skippedPaths.has(shuffleSeq[shufflePos]) && guard < shuffleSeq.length) {
+          shufflePos += 1
+          if (shufflePos >= shuffleSeq.length) {
+            rebuildShuffleSeq(songs.map(s => s.path), currentPath)
+            shufflePos = shuffleSeq.length > 1 ? 1 : 0
+            skippedPaths.clear()
+          }
+          guard++
         }
         const p = shuffleSeq[shufflePos]
         const item = songs.find(s => s.path === p) || libraryItems.find(s => s.path === p)
@@ -2671,7 +2710,15 @@
         return
       }
       const idx = resumeAt >= 0 ? resumeAt : songs.findIndex(it => it.path === currentPath)
-      play(songs[(idx + 1) % songs.length], playingPlaylistId)
+      let nextIdx = (idx + 1) % songs.length
+      // 绕回第一首 = 这一轮放完了，跳过标记作废
+      if (nextIdx === 0) skippedPaths.clear()
+      let guard = 0
+      while (skippedPaths.has(songs[nextIdx].path) && guard < songs.length) {
+        nextIdx = (nextIdx + 1) % songs.length
+        guard++
+      }
+      play(songs[nextIdx], playingPlaylistId)
     }
 
     function prev () {
@@ -3646,7 +3693,7 @@
         const ordered = shuffleSeq.map(p => byPath.get(p)).filter(Boolean)
         if (ordered.length === songs.length) list = ordered
       }
-      queueList.innerHTML = list.map(it => `
+      queueList.innerHTML = list.filter(it => !skippedPaths.has(it.path)).map(it => `
         <div class="queue-item${it.path === currentPath ? ' playing' : ''}" data-path="${escapeHtml(it.path)}">
           ${it.path === currentPath ? BARS : ''}
           <span class="qi-name">${escapeHtml(it.name)}</span>
@@ -3674,7 +3721,7 @@
       // 本来就把 #queueBtn 排除在外，不会自己收自己。
       const show = !queueMenu.classList.contains('show')
       queueMenu.classList.toggle('show', show)
-      if (!show) return
+      if (!show) { closeQueueActs(); return }
       renderQueue()
       const cur = queueList.querySelector('.queue-item.playing')
       if (cur) cur.scrollIntoView({ block: 'center' })
@@ -3683,6 +3730,8 @@
     /* 单击只选中，不切歌 —— 手一滑就把正在播的换掉太容易误触。
        双击才播放 / 暂停；播完也不收面板，用户还要接着看队列。 */
     queueList.onclick = e => {
+      if (e.target.closest('.queue-acts')) return
+      closeQueueActs()
       const row = e.target.closest('.queue-item')
       if (!row) return
       queueList.querySelectorAll('.queue-item.sel').forEach(el => el.classList.remove('sel'))
@@ -3703,6 +3752,69 @@
       play(it, playingPlaylistId)
     }
 
+    /* ---------- 队列里的「0.5 行」操作条 ---------- */
+    let queueActsPath = null
+    let queueActsTimer = null
+    const QUEUE_ACTS_KEEP_MS = 5000
+
+    function closeQueueActs () {
+      clearTimeout(queueActsTimer)
+      queueActsTimer = null
+      queueActsPath = null
+      const el = queueList.querySelector('.queue-acts')
+      if (!el) return
+      el.classList.remove('open')
+      setTimeout(() => el.remove(), 220)
+    }
+
+    function openQueueActs (path) {
+      closeQueueActs()
+      const item = [...queueList.querySelectorAll('.queue-item')].find(el => el.dataset.path === path)
+      if (!item) return
+      queueActsPath = path
+      const acts = document.createElement('div')
+      acts.className = 'queue-acts'
+      acts.innerHTML = `
+        <button data-act="next">下首播放</button>
+        <button data-act="loop">单曲循环</button>
+        <button data-act="skip">跳过</button>`
+      item.after(acts)
+      // 隔两帧再加 open，否则 0 → 30px 的高度过渡不会发生
+      requestAnimationFrame(() => requestAnimationFrame(() => acts.classList.add('open')))
+      queueActsTimer = setTimeout(closeQueueActs, QUEUE_ACTS_KEEP_MS)
+    }
+
+    queueList.addEventListener('contextmenu', e => {
+      const row = e.target.closest('.queue-item')
+      if (!row) return
+      e.preventDefault()
+      openQueueActs(row.dataset.path)
+    })
+
+    queueList.addEventListener('click', e => {
+      const btn = e.target.closest('.queue-acts button')
+      if (!btn) return
+      e.stopPropagation()
+      const act = btn.dataset.act
+      const path = queueActsPath
+      closeQueueActs()
+      if (act === 'next') enqueueNext(path)
+      else if (act === 'loop') {
+        const it = libraryItems.find(x => x.path === path)
+        if (it) play(it, playingPlaylistId, true)
+      } else if (act === 'skip') {
+        toggleSkip(path)
+      }
+    })
+
+    /* 标记 / 取消「本轮跳过」。只影响显示和自动切歌，不动任何数据。 */
+    function toggleSkip (path) {
+      if (!path) return
+      if (skippedPaths.has(path)) skippedPaths.delete(path)
+      else skippedPaths.add(path)
+      if (queueMenu.classList.contains('show')) renderQueue()
+    }
+
     document.getElementById('queueLocateBtn').onclick = e => {
       e.stopPropagation()
       const cur = queueList.querySelector('.queue-item.playing')
@@ -3713,6 +3825,7 @@
       if (!queueMenu.classList.contains('show')) return
       if (e.target.closest('#queueMenu') || e.target.closest('#queueBtn')) return
       queueMenu.classList.remove('show')
+      closeQueueActs()
     })
 
     modeBtn.onclick = e => {
