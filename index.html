@@ -2713,7 +2713,9 @@
       const top = rRect.top - scRect.top
       const bottom = rRect.bottom - scRect.top
       if (top >= headH && bottom <= scRect.height) return
-      flipScrollTo({ focusPath: currentPath, align: 'top' })
+      // 列表模式贴第一行（顺着往下看的语义）；随机模式是跳着播的，
+      // 贴边不够醒目，用「定位」那套居中，像被带到那首歌面前。
+      flipScrollTo({ focusPath: currentPath, align: playMode === 'shuffle' ? 'center' : 'top' })
     }
 
     function randomIndexExcluding (list, excludePath) {
