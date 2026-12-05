@@ -635,6 +635,24 @@
 
     .pk-count { flex: none; font-size: 11px; color: var(--dim); }
 
+    /* 歌单名后面的「定位到正在播放」：悬停才浮出来，和左栏的 ⋯ 一个规矩 */
+    .pk-locate {
+      flex: none;
+      width: 20px; height: 20px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 12px;
+      line-height: 1;
+      border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0;
+      transition: opacity 140ms ease, color 130ms ease, background 130ms ease;
+    }
+    .pk-group-head:hover .pk-locate { opacity: 1; }
+    .pk-locate:hover { color: var(--accent); background: var(--accent-dim); }
+
     /* 展开动画：grid 0fr → 1fr，高度自适应 */
     .pk-songs {
       display: grid;
@@ -3226,10 +3244,24 @@
             <span class="pk-arrow">▶</span>
             <span class="pk-name">${escapeHtml(pl.name)}</span>
             <span class="pk-count">${songs.length}</span>
+            <button class="pk-locate" data-id="${pl.id}" title="定位到正在播放">◎</button>
           </div>
           <div class="pk-songs"><div class="pk-songs-inner">${open ? pkSongsHtml(songs) : ''}</div></div>
         </div>`
       }).join('')
+    }
+
+    /* 卡片里定位到正在播放：展开那个歌单，滚到那首歌并让它加高。
+       卡片只列「本歌单还没收录的歌」，所以正在播的那首如果已经在本歌单里，这里找不到，直接不作声。 */
+    function locateInPickerGroup (id) {
+      if (!currentPath) return
+      const g = pickerBody.querySelector(`.pk-group[data-id="${id}"]`)
+      if (!g) return
+      if (!g.classList.contains('open')) togglePickerGroup(id)
+      const row = [...g.querySelectorAll('.pk-song')].find(el => el.dataset.path === currentPath)
+      if (!row) return
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      setPickerActive(currentPath)
     }
 
     function togglePickerGroup (id) {
@@ -3345,6 +3377,12 @@
     }
 
     pickerBody.addEventListener('click', e => {
+      const locateBtn = e.target.closest('.pk-locate')
+      if (locateBtn) {
+        e.stopPropagation()
+        locateInPickerGroup(locateBtn.dataset.id)
+        return
+      }
       const addBtn = e.target.closest('.pk-add')
       if (addBtn) {
         e.stopPropagation()
