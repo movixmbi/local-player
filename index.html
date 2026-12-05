@@ -1338,8 +1338,12 @@
       box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
     }
 
+    /* 居中靠 left:50% + translateX(-50%)，但 pop 动画里的 transform 会整个盖掉它，
+       both 填充后连终态都停在被覆盖的版本上 —— 菜单于是右偏半个自身宽度。
+       所以居中浮层用一条自带 translateX 的关键帧，more-menu 继续用 pop。 */
     .mode-menu { bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); }
-    .mode-menu.show, .more-menu.show { display: block; animation: pop 150ms ease both; }
+    .mode-menu.show { display: block; animation: popCenter 150ms ease both; }
+    .more-menu.show { display: block; animation: pop 150ms ease both; }
 
     .menu-item {
       padding: 8px 12px;
@@ -1534,6 +1538,12 @@
     @keyframes pop {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 给「靠 translateX(-50%) 居中」的浮层用：把居中位移写进关键帧，避免被覆盖 */
+    @keyframes popCenter {
+      from { opacity: 0; transform: translateX(-50%) translateY(4px); }
+      to   { opacity: 1; transform: translateX(-50%) translateY(0); }
     }
 
     @keyframes bounce {
@@ -3198,6 +3208,13 @@
     })
 
     document.addEventListener('contextmenu', e => {
+      // 右键同样要收起浮层。之前这里只管批量和行展开，
+      // 所以「右键 A 点开菜单，再右键 B」时，A 的菜单会一直挂着。
+      hideAllMenus()
+      if (queueMenu.classList.contains('show') &&
+          !e.target.closest('#queueMenu') && !e.target.closest('#queueBtn')) {
+        queueMenu.classList.remove('show')
+      }
       if (batchStage && !e.target.closest('#list')) exitBatch()
       if (openActsPath && !e.target.closest('.row')) setActsOpen(null)
     })
@@ -3387,7 +3404,10 @@
     }
 
     queueBtn.onclick = e => {
-      e.stopPropagation()
+      // 这里原本有 e.stopPropagation()，它把事件整个掐住，document 上
+      // 「点外部收歌曲菜单」的监听收不到 —— 表现就是「点 ☰ 时旧菜单不消失，
+      // 而底栏其他按钮都正常」。去掉它即可：document 里那条收播放列表的监听
+      // 本来就把 #queueBtn 排除在外，不会自己收自己。
       const show = !queueMenu.classList.contains('show')
       queueMenu.classList.toggle('show', show)
       if (!show) return
