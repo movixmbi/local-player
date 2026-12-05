@@ -2051,8 +2051,30 @@
       }).join('')
     }
 
+    /* 只更新左栏三个会变的状态：当前选中、正在播放、收录首数。
+       不重建 DOM —— renderPlaylists() 会把 innerHTML 整个换掉，新节点一出生
+       就带着 active 的最终样式，浏览器没有「从 40px 涨到 44px」可演，
+       280ms 的变高过渡就永远看不到。切歌单必须走这条路径。 */
+    function updatePlaylistStates () {
+      playlistList.querySelectorAll('.pl-item').forEach(el => {
+        const pl = getPlaylist(el.dataset.id)
+        if (!pl) return
+        el.classList.toggle('active', pl.id === currentPlaylistId)
+
+        const wantBars = pl.id === playingPlaylistId && !!currentPath
+        const bars = el.querySelector(':scope > .playing-bars')
+        if (wantBars && !bars) el.insertAdjacentHTML('afterbegin', BARS)
+        else if (!wantBars && bars) bars.remove()
+
+        const cnt = el.querySelector('.pl-count')
+        if (cnt) cnt.textContent = String(songsOf(pl).length)
+      })
+    }
+
     function renderMain () {
       const pl = getPlaylist(currentPlaylistId)
+      // 左栏状态跟着主列表一起刷新。放在开头是为了「空歌单提前 return」时也能同步到。
+      updatePlaylistStates()
 
       // 切到别的歌单时卡片自动收起（这里不调 renderMain，避免递归）
       if (pickerOpen && pickerOwnerId !== currentPlaylistId) {
@@ -2490,7 +2512,7 @@
       if (pl) { pl.lastPlayed = item.path; savePlaylists() }
 
       updatePlayingRow(prev, currentPath)
-      renderPlaylists()
+      updatePlaylistStates()
     }
 
     function randomIndexExcluding (list, excludePath) {
@@ -2675,7 +2697,8 @@
 
         // 2. 换内容。视口外的四百多行由 content-visibility: auto 挡掉
         currentPlaylistId = id
-        renderAll()
+        // 只重绘主列表，左栏保持原节点 —— 这样选中项的高度变化才有过渡可演
+        renderMain()
 
         // 2.5 先把滚动位置对准目标歌，翻入的起点就是它
         if (opts && opts.focusPath) {
