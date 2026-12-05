@@ -1289,6 +1289,19 @@
     .queue-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
     .queue-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 
+    /* 队列里的翻转动效：和主列表同一套，尺度小一点（行矮、可视行少） */
+    .queue-item.q-flip-hidden { transform: scaleY(0); opacity: 0; transition: none; }
+    .queue-item.q-flip-out {
+      transform: scaleY(0);
+      opacity: 0;
+      transition: transform 66ms cubic-bezier(.4, 0, .6, 1),
+                  opacity 66ms ease;
+    }
+    .queue-item.q-flip-in {
+      transition: transform 66ms cubic-bezier(.2, .9, .3, 1),
+                  opacity 66ms ease;
+    }
+
     /* 右键歌曲下方拉开的那 0.5 行：三个按钮平分宽度。
        高度从 0 展开，像抽屉；宽度不变，所以不会挤动歌名。 */
     .queue-acts {
@@ -3923,10 +3936,51 @@
       queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
     })
 
+    /* 定位到正在播放：和主列表一样走翻转，而不是平滑滚动。
+       队列可视区只有十来行，错峰 6ms 就够，整段不足 0.2 秒。 */
+    let queueFlipping = false
+
+    async function flipQueueToPlaying () {
+      if (queueFlipping) return
+      const cur = queueList.querySelector('.queue-item.playing')
+      if (!cur) return
+      queueFlipping = true
+      try {
+        const listRect = queueList.getBoundingClientRect()
+        const visibleIn = () => [...queueList.querySelectorAll('.queue-item')].filter(el => {
+          const r = el.getBoundingClientRect()
+          return r.bottom > listRect.top && r.top < listRect.bottom
+        })
+
+        const out = visibleIn()
+        out.forEach((el, i) => {
+          el.style.transitionDelay = `${i * 6}ms`
+          el.classList.add('q-flip-out')
+        })
+        await new Promise(r => setTimeout(r, 66 + 6 * Math.max(0, out.length - 1)))
+        out.forEach(el => { el.classList.remove('q-flip-out'); el.style.transitionDelay = '' })
+
+        cur.scrollIntoView({ block: 'center' })
+
+        const inn = visibleIn()
+        inn.forEach(el => el.classList.add('q-flip-hidden'))
+        void queueList.offsetHeight
+        await new Promise(r => requestAnimationFrame(r))
+        inn.forEach((el, i) => {
+          el.classList.remove('q-flip-hidden')
+          el.style.transitionDelay = `${(inn.length - 1 - i) * 6}ms`
+          el.classList.add('q-flip-in')
+        })
+        await new Promise(r => setTimeout(r, 66 + 6 * Math.max(0, inn.length - 1)))
+        inn.forEach(el => { el.classList.remove('q-flip-in'); el.style.transitionDelay = '' })
+      } finally {
+        queueFlipping = false
+      }
+    }
+
     document.getElementById('queueLocateBtn').onclick = e => {
       e.stopPropagation()
-      const cur = queueList.querySelector('.queue-item.playing')
-      if (cur) cur.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      flipQueueToPlaying()
     }
 
     document.addEventListener('click', e => {
