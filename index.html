@@ -3912,6 +3912,75 @@
       openQueueActs(row.dataset.path)
     })
 
+    /* 「下首播放」的动画：源行原地翻转消失 → 其余行滑到新位置 → 目标位置翻转出现。
+       用 FLIP：先量旧位置，改完 DOM 再按差值反向位移，然后过渡归零，补位才是滑过去的。
+       目标行不在可见区时只做源行消失 —— 看不见的地方做动画没有意义。 */
+    async function animateQueueEnqueue (path) {
+      if (queueFlipping) return
+      const src = [...queueList.querySelectorAll('.queue-item')].find(el => el.dataset.path === path)
+      if (!src) { enqueueNext(path); renderQueue(); return }
+      queueFlipping = true
+      try {
+        // 1. 源行翻转消失
+        src.classList.add('q-flip-out')
+        await new Promise(r => setTimeout(r, 80))
+
+        // 2. 记下其余行的旧位置
+        const before = new Map()
+        queueList.querySelectorAll('.queue-item').forEach(el => {
+          before.set(el.dataset.path, el.getBoundingClientRect().top)
+        })
+
+        // 3. 改数据并重排
+        enqueueNext(path)
+        renderQueue()
+
+        const rows = [...queueList.querySelectorAll('.queue-item')]
+        const listRect = queueList.getBoundingClientRect()
+        const target = rows.find(el => el.dataset.path === path)
+        const targetVisible = !!target && (() => {
+          const r = target.getBoundingClientRect()
+          return r.bottom > listRect.top && r.top < listRect.bottom
+        })()
+
+        // 4. 目标行先藏起来，等别的行让完位再翻出来
+        if (targetVisible) target.classList.add('q-flip-hidden')
+
+        // 5. 其余行按旧位置反向位移，下一帧过渡归零 = 平滑补位
+        rows.forEach(el => {
+          if (el === target) return
+          const oldTop = before.get(el.dataset.path)
+          if (oldTop == null) return
+          const dy = oldTop - el.getBoundingClientRect().top
+          if (Math.abs(dy) < 1) return
+          el.style.transition = 'none'
+          el.style.transform = `translateY(${dy}px)`
+        })
+        void queueList.offsetHeight
+        await new Promise(r => requestAnimationFrame(r))
+        rows.forEach(el => {
+          if (el === target) return
+          el.style.transition = 'transform 180ms cubic-bezier(.4, .1, .2, 1)'
+          el.style.transform = ''
+        })
+
+        // 6. 目标行翻转出现
+        if (targetVisible) {
+          target.classList.remove('q-flip-hidden')
+          target.classList.add('q-flip-in')
+        }
+
+        await new Promise(r => setTimeout(r, 220))
+        rows.forEach(el => {
+          el.style.transition = ''
+          el.style.transform = ''
+          el.classList.remove('q-flip-in')
+        })
+      } finally {
+        queueFlipping = false
+      }
+    }
+
     queueList.addEventListener('click', e => {
       const btn = e.target.closest('.queue-acts button')
       if (!btn) return
@@ -3920,9 +3989,9 @@
       const path = queueActsPath
       closeQueueActs()
       if (act === 'next') {
-        enqueueNext(path)
-        // 队列要立刻反映插队后的位置，否则点完界面上看不出任何变化
-        if (queueMenu.classList.contains('show')) renderQueue()
+        // 队列开着时走带补位动画的版本；没开就直接入队
+        if (queueMenu.classList.contains('show')) animateQueueEnqueue(path)
+        else enqueueNext(path)
       }
       else if (act === 'loop') {
         const it = libraryItems.find(x => x.path === path)
