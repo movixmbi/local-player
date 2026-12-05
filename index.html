@@ -930,12 +930,12 @@
     .row.flip-out {
       transform: scaleY(0);
       opacity: .2;
-      transition: transform 55ms cubic-bezier(.4, 0, .6, 1),
-                  opacity 55ms ease;
+      transition: transform 66ms cubic-bezier(.4, 0, .6, 1),
+                  opacity 66ms ease;
     }
     .row.flip-in {
-      transition: transform 55ms cubic-bezier(.2, .9, .3, 1),
-                  opacity 55ms ease;
+      transition: transform 66ms cubic-bezier(.2, .9, .3, 1),
+                  opacity 66ms ease;
     }
 
     /* 搜索定位：那一行柔着亮两下。
@@ -1958,37 +1958,21 @@
       const targetPath = (playingIsUngrouped && !alreadyOnPlaying) ? currentPath : songs[hits[0]].path
 
       lastUngroupedJump = targetPath
-      const idx = songs.findIndex(it => it.path === targetPath)
       setSelected(targetPath)
-      const row = listEl.querySelectorAll('.row')[idx]
-      if (row) smoothScrollToCenter(row)
+      flipScrollTo({ focusPath: targetPath })
     }
 
     function locateCurrent () {
       if (!currentPath) return
       const songs = currentSongs()
-      const rows = listEl.querySelectorAll('.row')
-      let target = null
-      rows.forEach((row, i) => {
-        if (songs[i] && songs[i].path === currentPath) target = row
-      })
-      if (target) {
-        smoothScrollToCenter(target)
+      const idx = songs.findIndex(it => it.path === currentPath)
+      if (idx >= 0) {
+        flipScrollTo({ focusPath: currentPath })
         return
       }
-      // 当前播放的歌不在正在看的歌单里，切到播放来源歌单再定位
+      // 正在播的这首歌不在当前歌单里：切到播放来源歌单再定位（切歌单本身带翻转）
       if (playingPlaylistId && playingPlaylistId !== currentPlaylistId) {
-        currentPlaylistId = playingPlaylistId
-        renderAll()
-        requestAnimationFrame(() => {
-          const songs2 = currentSongs()
-          const rows2 = listEl.querySelectorAll('.row')
-          let t2 = null
-          rows2.forEach((row, i) => {
-            if (songs2[i] && songs2[i].path === currentPath) t2 = row
-          })
-          if (t2) smoothScrollToCenter(t2)
-        })
+        flipSwitchPlaylist(playingPlaylistId, { focusPath: currentPath })
       }
     }
 
@@ -2707,8 +2691,8 @@
           513 行的渲染成本从 ~380ms 降到 ~70ms。
        范围取「可见区上下各扩 6 行」：切换时如果顺手滚了滚轮，滚到的那几行也已经
        在动画范围里，不会露出没翻过的内容。 */
-    const FLIP_OUT_MS = 55       // 单行压扁的时长
-    const FLIP_IN_MS = 55        // 单行展开的时长
+    const FLIP_OUT_MS = 66       // 单行压扁的时长（原 55，偏快，看不出逐行感）
+    const FLIP_IN_MS = 66        // 单行展开的时长
     const FLIP_STAGGER = 8       // 相邻行的错峰，逐行感就靠这个
     const FLIP_BUFFER_ROWS = 6
     const FLIP_ROW_H = 54
@@ -2767,11 +2751,12 @@
           const scroller = document.querySelector('.list-scroll')
           if (scroller) void scroller.offsetHeight
 
-          // 4. 下一帧再展开，否则两次 class 变更会在同一帧里合并，看不到过渡
+          // 4. 下一帧再展开，否则两次 class 变更会在同一帧里合并，看不到过渡。
+          //    展开从底部往上传：延迟倒过来算，形成「压下去、从下面顶上来的流动感」
           await new Promise(r => requestAnimationFrame(r))
           inRows.forEach((r, i) => {
             r.classList.remove('flip-hidden')
-            r.style.transitionDelay = `${i * FLIP_STAGGER}ms`
+            r.style.transitionDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
             r.classList.add('flip-in')
           })
           await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS)))
@@ -2793,6 +2778,57 @@
           r.classList.remove('flip-out')
           r.style.transitionDelay = ''
         })
+      } finally {
+        listFlipping = false
+      }
+    }
+
+    /* 可见区「翻一下再换位置」：和切歌单同一套视觉，只是内容不变、只换视口。
+       用途：定位到正在播放、回到顶部、定位到未分组、播放跟随、播放列表定位。
+       翻出从上往下压扁，翻入从下往上展开 —— 和切歌单保持一致。 */
+    async function flipScrollTo ({ top = null, focusPath = null } = {}) {
+      if (listFlipping) return
+      const scroller = document.querySelector('.list-scroll')
+      if (!scroller) return
+      listFlipping = true
+      try {
+        const outRows = flipTargetRows()
+        outRows.forEach((r, i) => {
+          r.style.transitionDelay = `${i * FLIP_STAGGER}ms`
+          r.classList.add('flip-out')
+        })
+        await new Promise(r => setTimeout(r, flipTotalMs(outRows.length, FLIP_OUT_MS)))
+        outRows.forEach(r => {
+          r.classList.remove('flip-out')
+          r.style.transitionDelay = ''
+        })
+
+        // 换位置：要么居中落在某首歌上，要么直接滚到指定 scrollTop
+        if (focusPath !== null) {
+          const idx = currentSongs().findIndex(it => it.path === focusPath)
+          if (idx >= 0) {
+            scroller.scrollTop = Math.max(0, idx * FLIP_ROW_H - scroller.clientHeight / 2 + FLIP_ROW_H / 2)
+          }
+        } else if (top !== null) {
+          scroller.scrollTop = top
+        }
+
+        const inRows = flipTargetRows()
+        if (inRows.length) {
+          inRows.forEach(r => r.classList.add('flip-hidden'))
+          void scroller.offsetHeight
+          await new Promise(r => requestAnimationFrame(r))
+          inRows.forEach((r, i) => {
+            r.classList.remove('flip-hidden')
+            r.style.transitionDelay = `${(inRows.length - 1 - i) * FLIP_STAGGER}ms`
+            r.classList.add('flip-in')
+          })
+          await new Promise(r => setTimeout(r, flipTotalMs(inRows.length, FLIP_IN_MS)))
+          inRows.forEach(r => {
+            r.classList.remove('flip-in')
+            r.style.transitionDelay = ''
+          })
+        }
       } finally {
         listFlipping = false
       }
@@ -3627,9 +3663,7 @@
 
     addPlaylistBtn.onclick = createPlaylist
     locateBtn.onclick = locateCurrent
-    document.getElementById('topBtn').onclick = () => {
-      document.getElementById('main').scrollTo({ top: 0, behavior: 'smooth' })
-    }
+    document.getElementById('topBtn').onclick = () => flipScrollTo({ top: 0 })
     document.getElementById('nextUngBtn').onclick = locateNextUngrouped
 
     /* 所有按钮：按下缩小、松开回弹 */
