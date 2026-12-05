@@ -1254,6 +1254,9 @@
     .queue-item:hover { background: var(--hover); }
     /* 单击选中：只做视觉反馈，不切歌。和「正在播放」的暖黄底区分开 */
     .queue-item.sel { background: var(--accent-dim); }
+    .queue-item.dragging { opacity: .45; }
+    .queue-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+    .queue-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 
     /* 右键歌曲下方拉开的那 0.5 行：三个按钮平分宽度。
        高度从 0 展开，像抽屉；宽度不变，所以不会挤动歌名。 */
@@ -3694,7 +3697,7 @@
         if (ordered.length === songs.length) list = ordered
       }
       queueList.innerHTML = list.filter(it => !skippedPaths.has(it.path)).map(it => `
-        <div class="queue-item${it.path === currentPath ? ' playing' : ''}" data-path="${escapeHtml(it.path)}">
+        <div class="queue-item${it.path === currentPath ? ' playing' : ''}" data-path="${escapeHtml(it.path)}" draggable="true">
           ${it.path === currentPath ? BARS : ''}
           <span class="qi-name">${escapeHtml(it.name)}</span>
           <span class="qi-artist">${escapeHtml(it.artist || '')}</span>
@@ -3814,6 +3817,63 @@
       else skippedPaths.add(path)
       if (queueMenu.classList.contains('show')) renderQueue()
     }
+
+    /* ---------- 队列里拖拽排序 ----------
+       只对「普通歌单 + 列表模式」生效：曲库顺序是扫出来的，随机模式的顺序是洗牌结果，
+       这两者手动改都没有意义。拖过的那首会自动置顶，和主列表的规则一致（第 30 条）。 */
+    let queueDragPath = null
+    let queueDropAfter = false
+
+    queueList.addEventListener('dragstart', e => {
+      const row = e.target.closest('.queue-item')
+      if (!row) return
+      const pl = getPlaylist(playingPlaylistId)
+      if (!pl || pl.isDefault || playMode === 'shuffle') { e.preventDefault(); return }
+      queueDragPath = row.dataset.path
+      row.classList.add('dragging')
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('text/plain', row.dataset.path)
+    })
+
+    queueList.addEventListener('dragover', e => {
+      if (!queueDragPath) return
+      const row = e.target.closest('.queue-item')
+      if (!row) return
+      e.preventDefault()
+      const rect = row.getBoundingClientRect()
+      queueDropAfter = e.clientY > rect.top + rect.height / 2
+      queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('drop-before', 'drop-after'))
+      row.classList.add(queueDropAfter ? 'drop-after' : 'drop-before')
+    })
+
+    queueList.addEventListener('drop', async e => {
+      if (!queueDragPath) return
+      const row = e.target.closest('.queue-item')
+      if (!row) return
+      e.preventDefault()
+      const pl = getPlaylist(playingPlaylistId)
+      const moving = queueDragPath
+      const targetPath = row.dataset.path
+      queueDragPath = null
+      queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
+      if (!pl || pl.isDefault || !targetPath || targetPath === moving) return
+
+      const from = pl.songs.indexOf(moving)
+      if (from < 0) return
+      pl.songs.splice(from, 1)
+      const to = pl.songs.indexOf(targetPath)
+      const at = to < 0 ? pl.songs.length : to + (queueDropAfter ? 1 : 0)
+      pl.songs.splice(at, 0, moving)
+      if (!pl.pinned.includes(moving)) pl.pinned.push(moving)
+      await savePlaylists()
+      renderQueue()
+      renderMain()
+    })
+
+    queueList.addEventListener('dragend', () => {
+      queueDragPath = null
+      queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
+    })
 
     document.getElementById('queueLocateBtn').onclick = e => {
       e.stopPropagation()
