@@ -3338,10 +3338,13 @@
         if (row) pickerAdd(row.dataset.path, row)
         return
       }
-      // 单击某一首歌：加高醒目（同一时间只有一首）
+      // 单击某一首歌：加高醒目（同一时间只有一首）。同时记下时间和目标，
+      // 供「左键 + 右键」连击判定用（见下面的 contextmenu）
       const songRow = e.target.closest('.pk-song')
       if (songRow) {
         setPickerActive(songRow.dataset.path)
+        pickerLastClickPath = songRow.dataset.path
+        pickerLastClickAt = performance.now()
         return
       }
       const head = e.target.closest('.pk-group-head')
@@ -3351,12 +3354,25 @@
       }
     })
 
-    /* 双击某一首歌：同样等于把它加入本歌单 */
-    pickerBody.addEventListener('dblclick', e => {
+    /* 加入本歌单的手势：左键点一下、再右键点一下，两次间隔 ≤ 500ms 才算数。
+       原来用的双击太容易误触 —— 用户只是想快速连点两下看看，歌就被收进歌单了。
+       间隔超过 500ms 就只当一次普通右键（卡片里右键没有功能，等于不做事）。 */
+    let pickerLastClickPath = null
+    let pickerLastClickAt = 0
+    const PICKER_COMBO_MS = 500
+
+    pickerBody.addEventListener('contextmenu', e => {
       const row = e.target.closest('.pk-song')
       if (!row) return
+      e.preventDefault()
       if (e.target.closest('.pk-add')) return
-      pickerAdd(row.dataset.path, row)
+      const path = row.dataset.path
+      const sameSong = pickerLastClickPath === path
+      const quick = performance.now() - pickerLastClickAt <= PICKER_COMBO_MS
+      if (sameSong && quick) {
+        pickerLastClickPath = null
+        pickerAdd(path, row)
+      }
     })
 
     pickerSearch.addEventListener('input', () => {
