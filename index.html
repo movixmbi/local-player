@@ -1812,6 +1812,7 @@
 
   <div class="more-menu" id="songMoreMenu">
     <div class="menu-item" data-act="top">置顶</div>
+    <div class="menu-item" data-act="skip">跳过</div>
     <div class="menu-item" data-act="next">下首播放</div>
     <div class="menu-item" data-act="loop">单曲循环</div>
   </div>
@@ -4072,6 +4073,7 @@
       const path = menuSongPath
       songMoreMenu.classList.remove('show')
       if (act === 'top') await togglePin(path)
+      else if (act === 'skip') toggleSkip(path)
       else if (act === 'next') enqueueNext(path)
       else if (act === 'loop') {
         const it = libraryItems.find(x => x.path === path)
