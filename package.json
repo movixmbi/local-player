@@ -30,6 +30,7 @@
       "!out.log",
       "!err.log",
       "!release/**",
+      "!app/**",
       "!node_modules/.cache/**",
       "!_icons/**",
       "!.npmrc"
