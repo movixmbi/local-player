@@ -3777,6 +3777,23 @@
 
     queueBtn.innerHTML = `<svg ${SVG_ATTR}><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>`
 
+    /* 把「下首播放」的插队队列插到当前播放项之后。
+       队列显示的是「接下来放什么」，插队必须反映出来 ——
+       否则点完「下首播放」界面上什么都不会变，要到切歌时才发现顺序变了。 */
+    function applyNextQueue (list) {
+      if (!nextQueue.length) return list
+      const byPath = new Map(libraryItems.map(it => [it.path, it]))
+      const queued = nextQueue
+        .map(p => byPath.get(p))
+        .filter(it => it && !skippedPaths.has(it.path))
+      if (!queued.length) return list
+      const queuedSet = new Set(queued.map(it => it.path))
+      const rest = list.filter(it => !queuedSet.has(it.path))
+      const curIdx = rest.findIndex(it => it.path === currentPath)
+      const at = curIdx < 0 ? 0 : curIdx + 1
+      return [...rest.slice(0, at), ...queued, ...rest.slice(at)]
+    }
+
     /* 列出当前「播放来源歌单」的歌曲，正在播的那首高亮。
        **随机模式下按预生成的 shuffleSeq 排**，这样能看出「接下来播什么」；
        列表模式就按歌单原顺序。 */
@@ -3795,7 +3812,9 @@
         const ordered = shuffleSeq.map(p => byPath.get(p)).filter(Boolean)
         if (ordered.length === songs.length) list = ordered
       }
-      queueList.innerHTML = list.filter(it => !skippedPaths.has(it.path)).map(it => `
+      list = list.filter(it => !skippedPaths.has(it.path))
+      list = applyNextQueue(list)
+      queueList.innerHTML = list.map(it => `
         <div class="queue-item${it.path === currentPath ? ' playing' : ''}" data-path="${escapeHtml(it.path)}" draggable="true">
           ${it.path === currentPath ? BARS : ''}
           <span class="qi-name">${escapeHtml(it.name)}</span>
@@ -3900,7 +3919,11 @@
       const act = btn.dataset.act
       const path = queueActsPath
       closeQueueActs()
-      if (act === 'next') enqueueNext(path)
+      if (act === 'next') {
+        enqueueNext(path)
+        // 队列要立刻反映插队后的位置，否则点完界面上看不出任何变化
+        if (queueMenu.classList.contains('show')) renderQueue()
+      }
       else if (act === 'loop') {
         const it = libraryItems.find(x => x.path === path)
         if (it) play(it, playingPlaylistId, true)
