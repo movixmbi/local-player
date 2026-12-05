@@ -2541,6 +2541,27 @@
 
       updatePlayingRow(prev, currentPath)
       updatePlaylistStates()
+      ensurePlayingVisible()
+    }
+
+    /* 正在播放的歌跑到视野外时，整页翻一下让它落到可见区第一行；
+       还在视野里就什么都不做 —— 否则每切一首页面都跳，很烦。
+       只在「正在看的歌单 == 播放来源歌单」时处理，否则两边对不上。 */
+    function ensurePlayingVisible () {
+      if (!currentPath) return
+      if (playingPlaylistId !== currentPlaylistId) return
+      const songs = currentSongs()
+      const idx = songs.findIndex(it => it.path === currentPath)
+      if (idx < 0) return
+      const scroller = document.querySelector('.list-scroll')
+      if (!scroller) return
+      const headH = listEl.querySelector('.head')?.offsetHeight || 0
+      const rowTop = idx * FLIP_ROW_H
+      const rowBottom = rowTop + FLIP_ROW_H
+      const viewTop = scroller.scrollTop + headH
+      const viewBottom = scroller.scrollTop + scroller.clientHeight
+      if (rowTop >= viewTop && rowBottom <= viewBottom) return
+      flipScrollTo({ focusPath: currentPath, align: 'top' })
     }
 
     function randomIndexExcluding (list, excludePath) {
@@ -2798,10 +2819,35 @@
     /* 可见区「翻一下再换位置」：和切歌单同一套视觉，只是内容不变、只换视口。
        用途：定位到正在播放、回到顶部、定位到未分组、播放跟随、播放列表定位。
        翻出从上往下压扁，翻入从下往上展开 —— 和切歌单保持一致。 */
-    async function flipScrollTo ({ top = null, focusPath = null } = {}) {
+    async function flipScrollTo ({ top = null, focusPath = null, align = 'center' } = {}) {
       if (listFlipping) return
       const scroller = document.querySelector('.list-scroll')
       if (!scroller) return
+
+      // 目标位置必须在压扁之前量：压扁后每行高度变 0，就量不准了。
+      // 也不能用「行号 × 固定行高」估算 —— playing 行是 76px 不是 54px，会偏出小半行。
+      // 还要先把行高过渡强制按到位：上一首的 playing 行正在从 76 缩回 54，
+      // 目标行位置在这 280ms 里会漂移，直接量会偏出半行（实测偏 22px，正好一行的高差）。
+      const allRows = listEl.querySelectorAll('.row')
+      const savedTransitions = []
+      allRows.forEach(r => { savedTransitions.push(r.style.transition); r.style.transition = 'none' })
+      void scroller.offsetHeight
+
+      let desiredTop = top
+      if (focusPath !== null) {
+        const idx = currentSongs().findIndex(it => it.path === focusPath)
+        const row = idx >= 0 ? listEl.querySelectorAll('.row')[idx] : null
+        if (row) {
+          const scRect = scroller.getBoundingClientRect()
+          const rRect = row.getBoundingClientRect()
+          const rel = rRect.top - scRect.top
+          const headH = listEl.querySelector('.head')?.offsetHeight || 0
+          desiredTop = scroller.scrollTop + rel -
+            (align === 'top' ? headH : scroller.clientHeight / 2 - rRect.height / 2)
+        }
+      }
+      allRows.forEach((r, i) => { r.style.transition = savedTransitions[i] || '' })
+
       listFlipping = true
       try {
         const outRows = flipTargetRows()
@@ -2815,15 +2861,7 @@
           r.style.transitionDelay = ''
         })
 
-        // 换位置：要么居中落在某首歌上，要么直接滚到指定 scrollTop
-        if (focusPath !== null) {
-          const idx = currentSongs().findIndex(it => it.path === focusPath)
-          if (idx >= 0) {
-            scroller.scrollTop = Math.max(0, idx * FLIP_ROW_H - scroller.clientHeight / 2 + FLIP_ROW_H / 2)
-          }
-        } else if (top !== null) {
-          scroller.scrollTop = top
-        }
+        if (desiredTop !== null) scroller.scrollTop = Math.max(0, desiredTop)
 
         const inRows = flipTargetRows()
         if (inRows.length) {
