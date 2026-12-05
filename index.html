@@ -2067,11 +2067,12 @@
       requestAnimationFrame(frame)
     }
 
-    /* 曲库表头「定位到未分组」：
-       优先落在正在播放的那首上（若它未分组），再点一次才去第一首未分组的。
-       用 lastUngroupedJump 单独记「上次跳到哪首」，不复用 selectedPath ——
-       那个会因为淡亮 5 秒过期被清空，状态会莫名回退。 */
-    let lastUngroupedJump = null
+    /* 「定位到未分组」的游标：
+       - 首次点击时，如果正在播放的就是未分组的，先定位到它自己；
+       - 其余情况按顺序往下走：第一首 → 第二首 → … → 绕回第一首。
+       换歌后游标重置（见 play），下次又从「当前播放那首」开始。 */
+    let ungJumpIndex = -1
+    let ungJumpedFor = null
 
     function locateNextUngrouped () {
       if (currentPlaylistId !== 'library') {
@@ -2085,10 +2086,18 @@
       if (!hits.length) return
 
       const playingIsUngrouped = currentPath && set.has(currentPath)
-      const alreadyOnPlaying = lastUngroupedJump === currentPath
-      const targetPath = (playingIsUngrouped && !alreadyOnPlaying) ? currentPath : songs[hits[0]].path
+      const firstTimeOnPlaying = playingIsUngrouped && ungJumpedFor !== currentPath
 
-      lastUngroupedJump = targetPath
+      let targetPath
+      if (firstTimeOnPlaying) {
+        ungJumpedFor = currentPath
+        ungJumpIndex = -1
+        targetPath = currentPath
+      } else {
+        ungJumpIndex = (ungJumpIndex + 1) % hits.length
+        targetPath = songs[hits[ungJumpIndex]].path
+      }
+
       setSelected(targetPath)
       flipScrollTo({ focusPath: targetPath })
     }
@@ -2640,6 +2649,9 @@
       const prev = currentPath
       currentPath = item.path
       selectedPath = item.path
+      // 换歌后「定位未分组」的游标重置：下次点击又先看当前播放那首
+      ungJumpIndex = -1
+      ungJumpedFor = null
 
       // 换歌时波形回到起点
       setWaveProgress(0)
