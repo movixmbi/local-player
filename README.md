@@ -16,7 +16,7 @@ node_modules\electron\dist\electron.exe .
 
 **启动前必须清掉 `ELECTRON_RUN_AS_NODE`。** 不清的话 Electron 会以纯 Node 模式运行，窗口一个都不出，报错是 `Cannot read properties of undefined (reading 'whenReady')` —— 这个错完全不指向病根。
 
-桌面快捷方式「本地音乐」现在指向打包好的 `release\win-unpacked\LocalMusic.exe`。**改了 `index.html` 要重新打包，快捷方式才会更新**；开发调试请直接用上面的命令行跑源码，别走快捷方式。
+桌面快捷方式「本地音乐」指向的是**源码版**（`electron.exe` + 参数 `.`）。所以改了 `index.html` 重启就生效，不需要打包。`release\` 里的两份是分发用的，源码改了它们不会自己更新。
 
 ## 数据
 
@@ -209,7 +209,6 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 - **m4a 能不能播，看内部编码不看扩展名**。Chromium 只有 FLAC / MP3 / Opus / PCM / Vorbis / AAC 六个解码器。曾经 149 首 m4a 全是 E-AC-3（杜比），显示正常、一点就失败，已整批转成 5.1 FLAC。
 - `.wma` / `.ape` / `.aiff` / `.wv` 在扫描白名单里，但 Chromium 一个都不解——扫进来显示正常、点了会报「播放失败」。
 - 卡片展开「曲库」时（400 行）收起有轻微卡顿：400 个节点同时重排 + 面板宽度过渡。降 `PK_MAX` 或加 `content-visibility` 都能解，暂未动。
-- 队列翻转里的 `q-flip-hidden` 还是 `scaleY`，和新的 `rotateX` 没完全统一。
 - 没有"播完停止"，列表模式是循环的；只有一首的歌单会一直重播。
 
 ---
