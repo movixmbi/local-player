@@ -1459,7 +1459,9 @@
     .queue-locate:hover { color: var(--accent); background: var(--accent-dim); }
     .queue-head span { color: var(--muted); }
 
-    .queue-list { max-height: 360px; overflow-y: auto; }
+    /* overflow-y: auto 会让 overflow-x 也变成 auto，
+       内容宽一点点就会冒出横向滚动条 —— 所以显式按掉 */
+    .queue-list { max-height: 360px; overflow-y: auto; overflow-x: hidden; }
 
     .queue-item {
       display: flex;
@@ -1491,7 +1493,8 @@
       transition: none;
     }
     .queue-item.q-flip-out {
-      animation: rowFlipOut 80ms cubic-bezier(.4, 0, .8, 1) both;
+      /* 80ms 太快，看起来就是「直接消失」；220ms 才看得出是翻转 */
+      animation: rowFlipOut 220ms cubic-bezier(.45, 0, .55, 1) both;
     }
     .queue-item.q-flip-in { animation: rowFlipIn 310ms cubic-bezier(.2, .9, .3, 1) both; }
 
@@ -4688,8 +4691,10 @@
       const before = new Map()
       rows.forEach(el => before.set(el.dataset.path, el.getBoundingClientRect().top))
 
+      // 跳过永远是「往下翻走」，不受上一次定位方向的影响
+      queueList.style.setProperty('--flip-dir', '1')
       row.classList.add('q-flip-out')
-      await new Promise(r => setTimeout(r, 100))
+      await new Promise(r => setTimeout(r, 240))
 
       skippedPaths.add(path)
       if (cutCurrent) next(false, !wasPaused)
