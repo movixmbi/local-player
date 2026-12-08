@@ -5309,6 +5309,16 @@
     document.addEventListener('pointerup', clearPressing, true)
     document.addEventListener('pointercancel', clearPressing, true)
 
+    /* 歌单菜单开着时，左键点歌单列表里（菜单外、非「…」）只收菜单，不切歌单。
+       放在捕获阶段：要赶在下面那条切歌单的 click 之前。
+       点「…」仍然放行，好让它弹新菜单；左栏之外（主列表、搜索、队列）不受影响。 */
+    playlistList.addEventListener('click', e => {
+      if (!plMoreMenu.classList.contains('show')) return
+      if (e.target.closest('.pl-more')) return
+      e.stopPropagation()
+      plMoreMenu.classList.remove('show')
+    }, true)
+
     playlistList.addEventListener('click', e => {
       const moreBtn = e.target.closest('.pl-more')
       if (moreBtn) {
