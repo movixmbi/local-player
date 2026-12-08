@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
 const path = require('path')
 const fs = require('fs/promises')
 const fsSync = require('fs')
@@ -148,6 +148,13 @@ ipcMain.handle('library:scan', async (_event, dir) => {
 ipcMain.handle('settings:get', () => readSettings())
 
 ipcMain.handle('settings:set', (_event, patch) => writeSettings(patch))
+
+// 打开资源管理器并选中这个文件。只做导航，不执行文件本身
+ipcMain.handle('shell:show-item', (_event, filePath) => {
+  if (typeof filePath !== 'string' || !filePath) return false
+  shell.showItemInFolder(filePath)
+  return true
+})
 
 app.whenReady().then(() => {
   // 让 Windows 任务栏用我们自己的图标分组，而不是用 electron.exe 的默认图标
