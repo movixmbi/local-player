@@ -31,9 +31,16 @@
       "!err.log",
       "!release/**",
       "!app/**",
+      "!vendor/**",
       "!node_modules/.cache/**",
       "!_icons/**",
       "!.npmrc"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/ffmpeg.exe",
+        "to": "ffmpeg.exe"
+      }
     ],
     "win": {
       "icon": "icon.ico",

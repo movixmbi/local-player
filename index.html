@@ -7,6 +7,14 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
+    /* 播放器的按钮只认悬停和按压，不要 Chromium 默认的键盘焦点环：
+       点开队列（按钮获得焦点）再按 Esc —— 键盘交互会把 :focus-visible 变成真，
+       按钮上就冒出一圈系统色的框。输入框有自己的 focus 样式，不受影响。 */
+    button:focus,
+    button:focus-visible {
+      outline: none;
+    }
+
     :root {
       /* 暖色主题：土黄打底，面板走同色系的暖白，强调色用墨绿 */
       --bg: #e3b36e;
@@ -672,11 +680,17 @@
       cursor: pointer;
       font-size: 13px;
       color: var(--text);
+      /* 底色必须不透明，而且要从头到尾都不透明：和卡片同色，平时看不出来；
+         展开/收起时组头会盖在歌曲列表上，如果底色是透明的（或处在 140ms 的
+         背景过渡里），下面的歌名会透上来和组头文字叠在一起。 */
+      background: var(--panel-card);
       transition: background 140ms ease;
       user-select: none;
     }
 
-    .pk-group-head:hover { background: var(--hover); }
+    .pk-group-head:hover {
+      background: linear-gradient(var(--hover), var(--hover)), var(--panel-card);
+    }
 
     /* 展开的组头吸在滚动容器顶部：滚到哪儿都能点它收起，不会被内容埋掉 */
     .pk-group.open > .pk-group-head {
@@ -749,6 +763,10 @@
     .pk-songs > .pk-songs-inner { min-height: 0; }
     .pk-group.open .pk-songs { max-height: none; }
 
+    /* 展开不做高度动画（见 setPickerGroupOpen）：高度瞬间到位，滚动范围在第一帧
+       就够，可以立刻把正在播放那首摆到第 5 行，不会再出现「先看到第一首、260ms
+       后被瞬移走」。展开的视觉交给 togglePickerGroup 里的逐行波浪（pkWaveIn）。 */
+
     /* 单曲候选行：+ 在行首，歌名/歌手整体右移约一个字符 */
     .pk-song {
       display: flex;
@@ -759,6 +777,13 @@
       font-size: 12px;
       max-height: 44px;
       transform-origin: center center;
+      /* 候选歌最多 400 行（PK_MAX）。视口外的行不参与布局和绘制，
+         展开时的布局成本从 ~35ms 降到 ~9ms —— 和主列表 .row 用同一招。
+         contain-intrinsic-size 量的是「内容盒」，要减掉上下 padding 14px：
+         22 + 14 = 36，正好是这一行的真实高度。写成 36 的话视口外的行会按
+         50px 算（再被 max-height 44 截住），滚动定位会偏出约 1600px，直接滚过头。 */
+      content-visibility: auto;
+      contain-intrinsic-size: auto 22px;
       transition: transform 280ms cubic-bezier(.4, .1, .2, 1),
                   opacity 280ms ease,
                   max-height 260ms cubic-bezier(.4, .1, .2, 1),
@@ -1363,6 +1388,16 @@
     .vol-btn:hover { background: var(--hover); color: var(--text); }
     .vol-btn.muted { color: var(--dim); }
     .vol-btn svg { width: 16px; height: 16px; display: block; }
+
+    /* 响度归一化开关：N。开着是墨绿，关掉是灰，分析中是更浅的灰 */
+    .norm-btn {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--dim);
+    }
+    .norm-btn.on { color: var(--accent); background: var(--accent-dim); }
+    .norm-btn.busy { color: var(--dim); }
 
     /* ---------- 右下角的「播放列表」按钮 + 浮层 ---------- */
     .queue-wrap { position: relative; }
@@ -2073,6 +2108,7 @@
     <div class="volume">
       <button id="volIcon" class="vol-btn" title="静音" aria-label="静音"></button>
       <input id="vol" type="range" min="0" max="1" step="0.01" value="0.8" style="width:76px" />
+      <button id="normBtn" class="vol-btn norm-btn" title="响度归一化">N</button>
     </div>
     <div class="queue-wrap">
       <button id="queueBtn" class="skip" title="播放列表" aria-label="播放列表"></button>
@@ -3022,11 +3058,12 @@
       goToSong(owners.length ? owners[0].id : 'library', path)
     }
 
-    /* 搜索跳转：滚到中间，并给这行 5 秒淡隐（和单击歌曲同一个效果）。
-       已经在可见区就只淡隐，不滚。 */
+    /* 搜索跳转：和「定位」走同一套翻转动效，并给这行 5 秒淡隐。
+       locate 的 skipIfVisible 默认开着 —— 目标已经在视野里就只淡隐不翻，
+       翻走再翻回同一批内容看起来就是闪一下。 */
     function showAndFlashRow (path) {
       setSelected(path)
-      locate(path, { align: 'center', motion: 'smooth' })
+      locate(path, { align: 'center' })
     }
 
     /* 淡亮一下：一层很浅的白浮起来再落下。不是高亮，不是两次。 */
@@ -3126,6 +3163,12 @@
       // 换歌时波形回到起点
       setWaveProgress(0)
       waveLive.classList.remove('playing')
+
+      // 换歌前先把增益切到这首的，避免新歌开头用上一首的响度
+      ensureAudioGraph()
+      resumeAudioCtx()
+      trackGain = gainForPath(item.path)
+      applyOutputGain(false)
 
       audio.src = item.url
       const playingPath = item.path
@@ -3337,7 +3380,6 @@
       input.select()
       input.addEventListener('keydown', e => {
         if (e.key === 'Enter') closeModal(input.value.trim() || null)
-        if (e.key === 'Escape') closeModal(null)
       })
       return new Promise(resolve => { modalResolve = resolve })
     }
@@ -3870,12 +3912,27 @@
     /* 卡片里定位到正在播放：只对已经展开的组生效。
        收起状态点「◎」什么都不做 —— 不展开、不翻。
        卡片只列「本歌单还没收录的歌」，正在播的那首如果已经在本歌单里，这里找不到，直接不作声。 */
+    /* 一行在滚动容器里露出多少。和主列表 visibleInList 同一个口径：
+       被容器上下边界裁掉的部分不算，露出超过 70% 才算「看得见」。 */
+    function rowVisibleRatio (row, scroller) {
+      if (!row || !scroller) return 0
+      const box = scroller.getBoundingClientRect()
+      const rect = row.getBoundingClientRect()
+      const visibleTop = Math.max(rect.top, box.top)
+      const visibleBottom = Math.min(rect.bottom, box.bottom)
+      const visibleH = Math.max(0, visibleBottom - visibleTop)
+      return rect.height ? visibleH / rect.height : 0
+    }
+
     function locateInPickerGroup (id) {
       if (!currentPath) return
       const g = pickerBody.querySelector(`.pk-group[data-id="${id}"]`)
       if (!g || !g.classList.contains('open')) return
       const row = [...g.querySelectorAll('.pk-song')].find(el => el.dataset.path === currentPath)
       if (!row) return
+      // 已经露出 70% 以上就不翻。目标就是正在播放那首，自带高亮，
+      // 再叠选中/淡亮会和它打架 —— 主列表那个「闪白」就是这么来的。
+      if (rowVisibleRatio(row, pickerBody) > 0.7) return
       flipPickerTo(row)
     }
 
@@ -3940,21 +3997,17 @@
         // 翻出的同时立刻滚 —— 不等它翻完
         row.scrollIntoView({ block: 'center' })
 
-        // 和主列表同一套：每首歌找自己那份克隆；滚动前不可见、这次新冒出来的立即翻入
-        const cloneDelay = new Map()
-        out.forEach((el, i) => {
-          const step = flipDir === '-1' ? out.length - 1 - i : i
-          cloneDelay.set(el.dataset.path, step * PK_FLIP_STAGGER)
-        })
+        // 翻入和翻出同向：目标在下面时波从下往上，在上面时从上往下。
+        // 错峰 24ms、每行 80ms，和展开波浪是同一套参数。
         const inn = visibleRows()
-        inn.forEach(el => {
-          const d = cloneDelay.get(el.dataset.path)
-          el.style.animationDelay = `${d === undefined ? 0 : d + 80}ms`
+        inn.forEach((el, i) => {
+          const step = flipDir === '-1' ? inn.length - 1 - i : i
+          el.style.animationDelay = `${step * PK_FLIP_STAGGER}ms`
           el.classList.add('pk-flip-in')
         })
 
-        const outTotal = 80 + PK_FLIP_STAGGER * Math.max(0, out.length - 1)
-        const inTotal = 80 + PK_FLIP_STAGGER * Math.max(0, inn.length - 1)
+        const outTotal = PK_FLIP_LEAD + PK_FLIP_STAGGER * Math.max(0, out.length - 1)
+        const inTotal = PK_FLIP_STAGGER * Math.max(0, inn.length - 1) + PK_FLIP_LEAD
         await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
 
         inn.forEach(el => { el.classList.remove('pk-flip-in'); el.style.animationDelay = '' })
@@ -3963,29 +4016,98 @@
       }
     }
 
-    /* 展开 / 收起：量一次内容高度交给 max-height 过渡。
-       展开后不播波浪 —— 直接把正在播放那首滚到「第 5 行」（上面留 4 行）。 */
+    /* 把卡片里的一行摆到视口从上往下第 5 行（上面留 4 行）。
+       组高度必须已经是最终值，否则 pickerBody 的滚动范围不够，scrollTop 会被浏览器夹住。 */
+    function scrollPickerToRow (row) {
+      const bodyRect = pickerBody.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      // 逐行量上方 4 行的高度，而不是「4 × 目标行高」：正在播放那行是加高的
+      // （act：44px，普通行 36px），拿它乘 4 会多留一截。
+      let above = 0
+      let prev = row.previousElementSibling
+      for (let i = 0; i < 4 && prev; i++, prev = prev.previousElementSibling) {
+        above += prev.getBoundingClientRect().height
+      }
+      if (!above) above = rowRect.height * 4
+      pickerBody.scrollTop += (rowRect.top - bodyRect.top) - above
+    }
+
+    /* 展开 / 收起：展开一步到位（见下），收起仍走 max-height 过渡。 */
     function setPickerGroupOpen (g, open) {
       const songsEl = g.querySelector('.pk-songs')
       if (!songsEl) return
       clearTimeout(g._pkHeightTimer)
+      clearTimeout(g._pkCloseTimer)
       if (open) {
-        songsEl.style.maxHeight = 'none'
-        const h = songsEl.scrollHeight
-        songsEl.style.maxHeight = '0px'
-        void songsEl.offsetHeight
+        // 直接到位，不做 max-height 过渡：过渡期间 pickerBody 的可滚动范围里
+        // 还没有这些行，scrollTop 会被浏览器夹住，只能等动画结束再滚 —— 用户
+        // 就会先看到第一首、再被瞬移走。高度瞬间到位后，同一帧就能定位。
+        // 出现的视觉由 togglePickerGroup 里的 pkWaveIn 负责，这里不做淡入。
+        songsEl.style.transition = ''
+        songsEl.style.opacity = ''
+        songsEl.style.maxHeight = ''
+        songsEl.style.visibility = ''
         g.classList.add('open')
-        songsEl.style.maxHeight = h + 'px'
-        g._pkHeightTimer = setTimeout(() => {
-          if (g.classList.contains('open')) songsEl.style.maxHeight = ''
-        }, 300)
+        void songsEl.offsetHeight
         return
       }
-      songsEl.style.maxHeight = songsEl.scrollHeight + 'px'
+      /* 收起：不做淡化，直接让高度从整组收回到 0（80ms）。
+         内容被 overflow: hidden 从下往上裁掉，全程不透明 —— 没有半透明的中间态，
+         也就不会有「残留感」。后面的组跟着高度自然上移，不需要 FLIP。
+         实测 400 行的组每帧布局 0.4–1.7ms（content-visibility 跳过了视口外的行）。 */
+      clearTimeout(g._pkWaveTimer)
+      clearTimeout(g._pkCloseTimer)
+      g.querySelectorAll('.pk-song.pk-flip-in').forEach(el => {
+        el.classList.remove('pk-flip-in')
+        el.style.animationDelay = ''
+      })
+      const fullH = songsEl.scrollHeight
+      songsEl.style.transition = 'none'
+      songsEl.style.maxHeight = fullH + 'px'
       void songsEl.offsetHeight
-      g.classList.remove('open')
+      songsEl.style.transition = 'max-height 80ms ease'
       songsEl.style.maxHeight = '0px'
-      g._pkHeightTimer = setTimeout(() => { songsEl.style.maxHeight = '' }, 300)
+      g._pkCloseTimer = setTimeout(() => {
+        g.classList.remove('open')
+        songsEl.style.transition = ''
+        songsEl.style.maxHeight = ''
+        // 高度到 0 后，content-visibility 的合成层可能还残留一两帧，直接藏掉
+        songsEl.style.visibility = 'hidden'
+      }, 100)
+    }
+
+    /* 展开后的「从上往下扫」：组头不参与，从组头下面第一行开始（上方多带两行，
+       让波从组头底下流进来），可见的十几行依次翻起。方向固定往下，不需要像
+       flipPickerTo 那样先判定目标在视口上还是下。 */
+    function pkWaveIn (g) {
+      const songsEl = g.querySelector('.pk-songs')
+      if (!songsEl) return
+      const bodyRect = pickerBody.getBoundingClientRect()
+      const head = g.querySelector('.pk-group-head')
+      const topEdge = bodyRect.top + (head ? head.getBoundingClientRect().height : 0)
+      const rows = [...g.querySelectorAll('.pk-song')]
+      const first = rows.findIndex(el => el.getBoundingClientRect().bottom > topEdge)
+      if (first < 0) return
+      const wave = rows.slice(Math.max(0, first - 2))
+        .filter(el => el.getBoundingClientRect().top < bodyRect.bottom)
+      if (!wave.length) return
+
+      pickerBody.style.setProperty('--flip-dir', '1')
+      clearTimeout(g._pkWaveTimer)
+      wave.forEach((el, i) => {
+        el.classList.remove('pk-flip-in')
+        // 和 flipPickerTo 的翻出同一套节奏：第 i 行延迟 i × 24ms、每行翻转 80ms，
+        // 所以相同行数下两边的总扫过时间一致。
+        el.style.animationDelay = `${i * PK_FLIP_STAGGER}ms`
+      })
+      void songsEl.offsetHeight
+      wave.forEach(el => el.classList.add('pk-flip-in'))
+      g._pkWaveTimer = setTimeout(() => {
+        wave.forEach(el => {
+          el.classList.remove('pk-flip-in')
+          el.style.animationDelay = ''
+        })
+      }, wave.length * PK_FLIP_STAGGER + 120)
     }
 
     function togglePickerGroup (id) {
@@ -4003,22 +4125,19 @@
       setPickerGroupOpen(g, true)
       pickerExpanded.add(id)
 
-      // 展开后不播波浪：等高度过渡走完，把正在播放那首直接滚到第 5 行
+      // 高度已经在 setPickerGroupOpen 里一步到位，这里立刻把正在播放那首摆到
+      // 第 5 行（上面留 4 行），再从组头下面往下扫一道波浪。
       const target = currentPath
         ? [...g.querySelectorAll('.pk-song')].find(el => el.dataset.path === currentPath)
         : null
-      if (!target) return
-      clearTimeout(g._pkScrollTimer)
-      g._pkScrollTimer = setTimeout(() => {
-        if (!g.classList.contains('open')) return
-        const bodyRect = pickerBody.getBoundingClientRect()
-        const rowRect = target.getBoundingClientRect()
-        const rowH = rowRect.height || 40
-        pickerBody.scrollTop += (rowRect.top - bodyRect.top) - rowH * 4
-      }, 300)
+      if (target) scrollPickerToRow(target)
+      pkWaveIn(g)
     }
 
     const PK_FLIP_STAGGER = 24
+    /* 定位波浪里「翻出」那一段的时长。展开波浪也等这么久再翻入 ——
+       两处的节奏必须是同一套：先等一拍（80ms），再每行 24ms 错峰、每行 80ms 翻转。 */
+    const PK_FLIP_LEAD = 80
 
     function openPicker () {
       const pl = getPlaylist(currentPlaylistId)
@@ -4145,13 +4264,15 @@
     })
 
     pickerSearch.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
+      if (e.key !== 'Escape') return
+      // 卡片里的搜索词先清：这一步不算「关一层」，所以不进全局的 closeTopLayer
+      if (pickerSearch.value) {
         e.stopPropagation()
-        if (pickerSearch.value) {
-          pickerSearch.value = ''
-          renderPicker()
-        }
+        e.preventDefault()
+        pickerSearch.value = ''
+        renderPicker()
       }
+      // 词已空时不拦：交给全局 Esc 把卡片关掉
     })
 
     /* ---------- 持久化 ---------- */
@@ -4210,12 +4331,6 @@
       if (!searchEl.value.trim()) return
       if (searchPanel.classList.contains('show')) return
       showSearchPanel()
-    })
-    searchEl.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        searchEl.value = ''
-        searchPanel.classList.remove('show')
-      }
     })
 
     /* 一键清除：清空关键词、收起面板，焦点留在框里方便接着输入 */
@@ -4509,15 +4624,7 @@
       listEl.querySelectorAll('.row').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
     })
 
-    playBtn.onclick = () => {
-      if (!audio.src) {
-        const item = currentSongs().find(it => it.path === selectedPath)
-        if (item) play(item, currentPlaylistId)
-        return
-      }
-      if (audio.paused) audio.play()
-      else audio.pause()
-    }
+    playBtn.onclick = togglePlayPause
 
     prevBtn.onclick = () => prev()
     nextBtn.onclick = () => next()
@@ -5074,6 +5181,9 @@
       if (queueFlipping) return
       const cur = queueList.querySelector('.queue-item.playing')
       if (!cur) return
+      // 已经在视口里就什么都不做：目标自带「正在播放」的高亮，
+      // 再翻一下只是白费，叠任何额外反馈还会和它打架。
+      if (rowVisibleRatio(cur, queueList) > 0.7) return
       queueFlipping = true
 
       const listRect = queueList.getBoundingClientRect()
@@ -5257,29 +5367,130 @@
       }
     }
 
-    /* 音量图标：点一下静音；拖动滑块时自动解除静音。
-       图标用内联 SVG，静音态是「喇叭 + 一条斜线」。 */
+    /* ---------- 音频输出：用户音量 × 曲目增益 ----------
+       以前音量直接写在 audio.volume 上，上限是 1，没法把小声的歌提起来。
+       现在 audio.volume 固定满格，用户音量和响度归一化的增益相乘后交给
+       GainNode —— 增益可以大于 1，小声的歌才拉得动。
+       AudioContext 要是建不起来，退回 audio.volume（大于 1 的部分会截断，
+       功能降级但还能听）。 */
     const volIconEl = document.getElementById('volIcon')
+    const normBtn = document.getElementById('normBtn')
     const ICON_VOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>'
     const ICON_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M4 4 20 20"/></svg>'
+
+    // 目标响度：-14 LUFS 是流媒体通行的标准。比它响的压下来，比它轻的提上去。
+    const LOUDNESS_TARGET = -14
+    const NORM_MIN_GAIN = 0.25       // -12 dB，再轻也不往下压
+    const NORM_MAX_GAIN = 4          // +12 dB，再响也不往上提
+    const NORM_CEILING_DB = -1       // 峰值封顶，留 1 dB 余量
+    const NORM_TEMP_SURROUND = 1.6   // 还没分析到的 6 声道歌，先按 +4 dB 估
+
+    let userVolume = 0.8
+    let trackGain = 1
+    let loudnessNormalize = true
+    let audioCtx = null
+    let gainNode = null
+    let audioGraphOK = false
+    let loudnessProgress = null
+    const trackLoudness = new Map()   // path -> { lufs, peak }
+
+    function ensureAudioGraph () {
+      if (audioGraphOK || audioCtx) return
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext
+        audioCtx = new Ctx()
+        const source = audioCtx.createMediaElementSource(audio)
+        gainNode = audioCtx.createGain()
+        source.connect(gainNode)
+        gainNode.connect(audioCtx.destination)
+        // 元素自己的音量固定满格，音量全部交给 GainNode，避免两处相乘
+        audio.volume = 1
+        audioGraphOK = true
+      } catch (err) {
+        console.warn('AudioContext 初始化失败，退回 audio.volume：', err)
+        audioCtx = null
+        gainNode = null
+        audioGraphOK = false
+      }
+    }
+
+    function resumeAudioCtx () {
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})
+    }
+
+    function applyOutputGain (smooth = false) {
+      const target = audio.muted ? 0 : userVolume * trackGain
+      if (gainNode && audioCtx) {
+        if (smooth) gainNode.gain.setTargetAtTime(target, audioCtx.currentTime, 0.03)
+        else gainNode.gain.value = target
+        return
+      }
+      audio.volume = Math.max(0, Math.min(1, target))
+    }
+
+    /* 这首歌该乘多少：目标响度减去它自己的响度，再按峰值封顶。
+       封顶用 peak：+5.8 dB 落到峰值 -6.8 dBFS 的歌上正好到 -1 dBFS，
+       再多就削波了 —— 宁可少提一点。 */
+    function gainForPath (path) {
+      if (!loudnessNormalize || !path) return 1
+      const rec = trackLoudness.get(path)
+      if (!rec || typeof rec.lufs !== 'number') {
+        const item = libraryItems.find(it => it.path === path)
+        return item && item.channels === 6 ? NORM_TEMP_SURROUND : 1
+      }
+      let gain = Math.pow(10, (LOUDNESS_TARGET - rec.lufs) / 20)
+      if (typeof rec.peak === 'number') {
+        const ceiling = Math.pow(10, (NORM_CEILING_DB - rec.peak) / 20)
+        if (gain > ceiling) gain = ceiling
+      }
+      return Math.max(NORM_MIN_GAIN, Math.min(NORM_MAX_GAIN, gain))
+    }
+
     function updateVolIcon () {
-      const muted = audio.muted || audio.volume === 0
+      const muted = audio.muted || userVolume === 0
       volIconEl.innerHTML = muted ? ICON_MUTE : ICON_VOL
       volIconEl.classList.toggle('muted', muted)
       volIconEl.title = muted ? '取消静音' : '静音'
     }
-    updateVolIcon()
+
+    function updateNormBtn () {
+      normBtn.classList.toggle('on', loudnessNormalize)
+      normBtn.classList.toggle('busy', !!loudnessProgress)
+      const prog = loudnessProgress
+        ? `（分析中 ${loudnessProgress.done}/${loudnessProgress.total}）`
+        : ''
+      normBtn.title = `响度归一化：${loudnessNormalize ? '开' : '关'}${prog}`
+    }
+
+    function setLoudnessProgress (done, total) {
+      loudnessProgress = total > 0 ? { done, total } : null
+      updateNormBtn()
+    }
+
+    function setUserVolume (value) {
+      userVolume = Math.max(0, Math.min(1, Number(value) || 0))
+      volEl.value = String(userVolume)
+      if (audio.muted && userVolume > 0) audio.muted = false
+      applyOutputGain(true)
+      updateVolIcon()
+      scheduleSaveVolume()
+    }
 
     volIconEl.onclick = () => {
       audio.muted = !audio.muted
+      applyOutputGain(true)
       updateVolIcon()
     }
 
-    volEl.oninput = () => {
-      audio.volume = Number(volEl.value)
-      if (audio.muted && Number(volEl.value) > 0) audio.muted = false
-      updateVolIcon()
-      scheduleSaveVolume()
+    volEl.oninput = () => setUserVolume(volEl.value)
+    updateVolIcon()
+
+    normBtn.onclick = () => {
+      loudnessNormalize = !loudnessNormalize
+      updateNormBtn()
+      trackGain = gainForPath(currentPath || '')
+      applyOutputGain(true)
+      window.player.setSettings({ loudnessNormalize })
     }
 
     /* 音量持久化：拖动时防抖写盘，避免每个像素都发一次 IPC。
@@ -5288,9 +5499,42 @@
     function scheduleSaveVolume () {
       clearTimeout(volumeSaveTimer)
       volumeSaveTimer = setTimeout(() => {
-        window.player.setSettings({ volume: audio.volume })
+        window.player.setSettings({ volume: userVolume })
       }, 300)
     }
+
+    /* 响度表：启动时拿全量缓存，之后每分析完一首补一条 */
+    async function loadLoudness () {
+      try {
+        const data = await window.player.getLoudness()
+        if (data && data.entries) {
+          for (const [p, rec] of Object.entries(data.entries)) {
+            if (rec && typeof rec.lufs === 'number') {
+              trackLoudness.set(p, { lufs: rec.lufs, peak: rec.peak })
+            }
+          }
+        }
+      } catch {}
+      applyCurrentTrackGain()
+    }
+
+    /* 当前这首如果刚被分析出来，平滑地把增益调过去，不打断播放 */
+    function applyCurrentTrackGain () {
+      if (!currentPath) return
+      const next = gainForPath(currentPath)
+      if (Math.abs(next - trackGain) < 0.001) return
+      trackGain = next
+      applyOutputGain(true)
+    }
+
+    window.player.onLoudness((data) => {
+      if (!data) return
+      if (data.path && typeof data.lufs === 'number') {
+        trackLoudness.set(data.path, { lufs: data.lufs, peak: data.peak })
+      }
+      if (data.total) setLoudnessProgress(data.done, data.total)
+      if (data.path === currentPath) applyCurrentTrackGain()
+    })
 
     addPlaylistBtn.onclick = createPlaylist
     locateBtn.onclick = locateCurrent
@@ -5516,6 +5760,98 @@
       renderAll()
     }
 
+    /* ---------- 播放快捷键 ----------
+       只在窗口是当前活动窗口时才有键盘事件 —— 这是应用内监听的天然性质：
+       切到别的软件，按键根本不会进这个页面，所以不需要也不应该用
+       globalShortcut（那才会和别的软件抢键）。
+       输入框里一律不拦：搜索框里的空格要能打空格。 */
+    function isTextEntry (el) {
+      if (!el) return false
+      const tag = el.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable
+    }
+
+    function togglePlayPause () {
+      if (!audio.src) {
+        const item = currentSongs().find(it => it.path === selectedPath)
+        if (item) play(item, currentPlaylistId)
+        return
+      }
+      if (audio.paused) audio.play().catch(() => {})
+      else audio.pause()
+    }
+
+    function adjustVolumeBy (delta) {
+      // 每次 5%，取整到百分比，避免浮点误差堆成 0.4900000000000001
+      setUserVolume(Math.round((userVolume + delta) * 100) / 100)
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.defaultPrevented) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (isTextEntry(e.target)) return
+      // 弹窗开着时键盘归弹窗（Enter / Esc / 输入）
+      if (modalMask.classList.contains('show')) return
+
+      if (e.code === 'Space') {
+        // 焦点可能停在某个按钮上，不拦的话空格会连带触发那个按钮
+        e.preventDefault()
+        if (!e.repeat) togglePlayPause()
+        return
+      }
+      if (e.code === 'ArrowUp') {
+        e.preventDefault()
+        if (!e.repeat) prev()
+        return
+      }
+      if (e.code === 'ArrowDown') {
+        e.preventDefault()
+        if (!e.repeat) next()
+        return
+      }
+      if (e.code === 'ArrowLeft') {
+        e.preventDefault()
+        adjustVolumeBy(-0.05)
+        return
+      }
+      if (e.code === 'ArrowRight') {
+        e.preventDefault()
+        adjustVolumeBy(0.05)
+        return
+      }
+    })
+
+    /* ---------- Esc：从最里层往外，一次关一层 ----------
+       弹窗 → 卡片 → 搜索 → 菜单 / 行内操作条 → 播放列表浮层 → 全选。
+       原来的三处局部 Esc（弹窗输入框、卡片搜索、顶栏搜索）都收进这里，
+       免得一次 Esc 同时干两件事。 */
+    function closeTopLayer () {
+      if (modalMask.classList.contains('show')) { closeModal(null); return true }
+      if (pickerOpen) { closePicker(); return true }
+      if (searchPanel.classList.contains('show')) {
+        // 搜索框有焦点时保持老习惯：清词 + 收面板一次做完
+        if (document.activeElement === searchEl) searchEl.value = ''
+        searchPanel.classList.remove('show')
+        return true
+      }
+      if (sortMenu.classList.contains('show')) { sortMenu.classList.remove('show'); return true }
+      if ([plMoreMenu, songMoreMenu, addToMenu, modeMenu].some(m => m.classList.contains('show'))) {
+        hideAllMenus()
+        return true
+      }
+      if (openActsPath) { setActsOpen(null); return true }
+      if (queueMenu.classList.contains('show')) { closeQueueMenu(); return true }
+      if (batchStage) { exitBatch(); return true }
+      // 搜索词放最后：它不在最前面挡着，底下的菜单 / 浮层才关得掉
+      if (searchEl.value) { searchEl.value = ''; return true }
+      return false
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (closeTopLayer()) e.preventDefault()
+    })
+
     /* Ctrl+Z：撤销上一次排序，和菜单里的「撤销刚刚排序」共用一条栈。
        输入框里不拦，交给浏览器撤销输入。 */
     document.addEventListener('keydown', e => {
@@ -5539,9 +5875,17 @@
       const settings = await window.player.getSettings()
       if (settings.playMode && MODES.includes(settings.playMode)) playMode = settings.playMode
       if (typeof settings.volume === 'number' && isFinite(settings.volume)) {
-        audio.volume = Math.max(0, Math.min(1, settings.volume))
-        volEl.value = String(audio.volume)
+        userVolume = Math.max(0, Math.min(1, settings.volume))
+        volEl.value = String(userVolume)
       }
+      if (typeof settings.loudnessNormalize === 'boolean') {
+        loudnessNormalize = settings.loudnessNormalize
+      }
+      ensureAudioGraph()
+      applyOutputGain(false)
+      updateVolIcon()
+      updateNormBtn()
+      await loadLoudness()
       if (Array.isArray(settings.unplayable)) {
         settings.unplayable.forEach(p => { if (typeof p === 'string') unplayablePaths.add(p) })
       }

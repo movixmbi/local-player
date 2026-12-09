@@ -3,6 +3,10 @@ node_modules/
 app/
 release/
 
+# 响度分析用的 ffmpeg（79 MB，二进制不进仓库）。
+# 开发/打包前把它放到 vendor/ffmpeg.exe，从哪来见 README「响度归一化」。
+vendor/ffmpeg.exe
+
 # ---- 历史备份与本地数据 ----
 # 这些文件保留在磁盘上，只是不进版本库。
 # git 本身就是版本控制，再存一份 .bak 只会让「哪个是最终版」重新变得模糊。

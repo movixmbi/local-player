@@ -1,6 +1,6 @@
 # 本地音乐（LocalMusic）
 
-一个本地音乐播放器。Electron 外壳，界面是一个 5500 多行的 `index.html`（原生 JS、无框架、无构建步骤）。扫描本地文件夹里的音频，按歌单组织，支持歌单、队列、随机、搜索、添加歌曲卡片。
+一个本地音乐播放器。Electron 外壳，界面是一个 5800 多行的 `index.html`（原生 JS、无框架、无构建步骤）。扫描本地文件夹里的音频，按歌单组织，支持歌单、队列、随机、搜索、添加歌曲卡片、响度归一化。
 
 代码量不大，但播放顺序这一块绕，下面「播放逻辑」和「顺序层」两节是真正要记住的。
 
@@ -22,7 +22,9 @@ node_modules\electron\dist\electron.exe .
 
 `%APPDATA%\LocalMusic\settings.json`，开发版和打包版共用（`main.js` 顶部强制 `app.setPath('userData', …)`）。
 
-里面存：歌单（名字、收录的歌、添加顺序、排序规则、上次播放、**上次手动排序**）、当前歌单、播放模式、音量、**播放失败过的歌**、上次扫描的目录。
+里面存：歌单（名字、收录的歌、添加顺序、排序规则、上次播放、**上次手动排序**）、当前歌单、播放模式、音量、**播放失败过的歌**、上次扫描的目录、**响度归一化开关**。
+
+同目录下还有 `loudness.json`：每首歌的响度测量结果（LUFS + 峰值 + 文件 mtime/size）。可以删，删了下次启动会重新分析。
 
 音频文件不在项目里，是扫描 `lastFolder` 得来的（当前 `D:\音频`）。
 
@@ -45,6 +47,20 @@ node_modules\electron\dist\electron.exe .
 - **歌曲右键**：单曲循环（立即切到这首并循环它，切歌即失效）、跳过、下首播放、定位到文件夹。
 - **队列双击**：播放。
 
+### 快捷键
+
+只在播放器是**当前活动窗口**时响应。这是应用内监听的天然性质：切到别的软件，按键根本不会进这个页面，所以不需要 `globalShortcut`，也不会和别的软件抢键。
+
+| 键 | 作用 |
+|---|---|
+| `空格` | 播放 / 暂停（没播过任何歌时播"淡亮"选中的那首，和底栏播放键一致） |
+| `↑` / `↓` | 上一首 / 下一首 |
+| `←` / `→` | 音量 -5% / +5% |
+| `Ctrl+Z` | 撤销上一次排序（输入框里不拦，交给浏览器撤销输入） |
+| `Esc` | 从最里层往外关一层：弹窗 → 添加歌曲卡片 → 搜索 → 菜单 / 行内操作条 → 播放列表浮层 → 全选模式 |
+
+输入框（顶栏搜索、卡片搜索、弹窗）里一律不拦：空格要能打空格，方向键要能移光标。
+
 ### 不可播放
 - 扫描时不预判——Chromium 的解码器就那么几个，猜不如让它自己说。
 - 第一次播放失败（格式不支持、文件损坏）时记下来：行变灰、自动跳下一首。除右键的「定位到文件夹」外，操作入口全部关闭。
@@ -62,16 +78,22 @@ node_modules\electron\dist\electron.exe .
 - 单击选中（5 秒淡隐），双击播放 / 暂停。
 - 右键：下首播放 / 单曲循环 / 跳过，从行下滑出。
 - 拖拽排序：只影响本轮播放顺序，不动歌单。随机模式下拖的是这一轮的洗牌顺序（`shuffleSeq`），拖完立即生效。
-- 顶栏 ◎ 定位到正在播放。
+- 顶栏 ◎ 定位到正在播放；已经在视口里就不动，只有真的跑出视野才翻。
 
 ### 歌单
 - 左栏增删改名；拖拽歌单排序。
 - 点左栏只切换**查看**，不影响播放。
 - 歌单菜单开着时，左键点歌单列表里的其他位置只收菜单、不切歌单；点「…」或右键仍弹新菜单。
 - 「+」打开右侧卡片：列出其他歌单里**本歌单还没收录**的歌，加进来。
-- 卡片里的歌单展开不播波浪：直接显示，正在播放那首停在第 5 行（上面留 4 行）；没有正在播放的歌就停在顶部。收起状态点「◎」不响应，展开后点「◎」才翻页定位。
+- 卡片里的歌单展开**不做高度动画**：内容一步到位，同一帧就把正在播放那首摆到第 5 行（上面留 4 行），不会先闪一下第一首；没有正在播放的歌就停在顶部。
+- 展开的视觉是「从上往下扫」：组头下面可见的十几行依次翻起（24ms 错峰、每行 80ms，约 440ms），组头不参与；上方多带两行，让波从组头底下流进来。所以展开瞬间内容区是空的，目标（第 5 行）大约 100–180ms 后才翻出来。
+- 展开的波浪和卡片里点「◎」定位的波浪是**同一套参数**：24ms 错峰、每行 80ms。展开固定从上往下；定位跟随目标在视口上还是下决定方向（目标在下 → 从下往上，在上 → 从上往下），翻出和翻入同向。
+- 收起是「高度从整组收回到 0（80ms）」：内容被 `overflow: hidden` 从下往上裁掉，**全程不透明**，没有半透明的中间态，也就不会出现「视觉残留」。后面的歌单组跟着高度自然上移，不需要 FLIP。实测 400 行的组每帧布局 0.4–1.7ms（`content-visibility` 跳过了视口外的行），80ms 扛得住；觉得太快可以把 `max-height 80ms` 调到 120–150ms。
+- 塌陷后给 `.pk-songs` 加 `visibility: hidden`：高度到 0 之后，`content-visibility` 的合成层可能还残留一两帧，藏掉最稳。展开时恢复。
+- 组头底色始终不透明（和卡片同色）：展开/收起时它会盖在歌曲列表上，底色透出来就会和歌名叠字。
+- 展开状态点「◎」：目标已经露出 70% 就不翻，否则翻过去；收起状态点「◎」不响应。
 - 单击卡片里的歌：5 秒淡隐（和主列表同一套）；正在播放那首常驻深色加高，点它不触发淡隐。
-- 批量选择：点表头「#」，三态（进入 / 全选 / 退出），可批量加、删。
+- 批量选择：点表头「#」，三态（进入 / 全选 / 退出），可批量加、删。`Esc` 直接退出；点列表外也会退出。
 
 ### 排序（曲库之外的歌单才有）
 - 拖拽：手动排序。结果写进 `pl.manualOrder`（落盘），但重启后仍默认按规则排序，要点「上次使用的排序」才恢复到手动顺序。
@@ -80,6 +102,7 @@ node_modules\electron\dist\electron.exe .
 
 ### 搜索
 - 顶栏搜索，结果行右侧按「这首歌在几个歌单里」横切成板块，点板块跳到该歌单并定位。
+- 跳转动效和「定位」是同一套逐行翻转：跨歌单的走 `flipSwitchPlaylist`，同歌单的走 `locate`（`showAndFlashRow`）。目标已经在视野里就只淡亮、不翻——翻走再翻回同一批内容看起来只是闪一下。
 - 结果不设数量上限：面板最多撑到 12 行高，再多的靠面板内部滚动。
 - 板块超过 3 个时分页（⋯ 往后翻，> 往回翻）。
 
@@ -165,6 +188,33 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 
 ---
 
+## 响度归一化
+
+同一档音量下，有的歌震耳、有的几乎听不见。这不是播放器的问题，是源文件本身的响度不同 —— 这个曲库混了三代东西：
+
+| 来源 | 数量 | 规格 | 实测响度 | 峰值 |
+|---|---|---|---|---|
+| 高规格立体声（文件名 `_EM`） | 337 | 192kHz / 24bit | -7.5 ~ -16.2 LUFS，均值 -10.9 | 贴 0 dBFS |
+| 5.1 声道（从杜比 m4a 转来） | 148 | 48kHz / 16bit | -18.2 ~ -21.2 LUFS，均值 -19.8 | -7 ~ -10 dBFS |
+| 普通立体声（`_EG` + 一首 ogg） | 24 + 1 | 44.1kHz | -7.5 ~ -16.2 LUFS | -1.5 ~ +0.6 dBFS |
+
+5.1 那批系统性低约 9 分贝。原因是当年从 E-AC-3 转码时，AC-3 里的 dialnorm（响度元数据）没有被补偿，解码出来就是低电平 PCM；再叠上 5.1 下混到立体声的系数损失。立体声那批内部也有 8.7 分贝的跨度（-7.5 的混音到 -16.2 的安静母带）。510 首里没有一首带 ReplayGain 标签。
+
+### 怎么做的
+
+- **量**：扫描后主进程用 `vendor/ffmpeg.exe` 跑 `ebur128=peak=true`，读整首的积分响度（LUFS）和真峰值。2 路并发、后台跑，不挡扫描也不挡播放。
+- **存**：结果写 `%APPDATA%\LocalMusic\loudness.json`，每条带文件的 `mtime` 和 `size`。文件换了、重新转码了，mtime/size 一变就重新量；新加的歌只补没量过的。
+- **用**：播放时 `增益 = 10^((目标 - 本曲响度) / 20)`，交给 Web Audio 的 `GainNode`。`audio.volume` 固定满格，用户音量和曲目增益相乘 —— 这样增益可以大于 1，小声的歌才提得起来（`audio.volume` 上限是 1，做不到）。
+- **目标 -14 LUFS**，流媒体通行标准。峰值封顶 -1 dBFS：`+5.8 dB` 落到峰值 `-6.8 dBFS` 的歌上正好到 -1，再多就削波，所以宁可少提一点。
+- **还没量到的 6 声道歌**先按 +4 dB 估，分析完平滑校正，不会出现「第一遍播很小声、分析完突然变大」。
+- **开关**是底栏音量右边的 `N`：开着是墨绿，关掉是灰，分析中 title 显示 `分析中 n/总数`。状态存在 `settings.loudnessNormalize`。
+
+### 代价
+
+- 目标 -14 会把最响的那批（-7 ~ -10 LUFS）压下来，**整体听感比原来小 3–6 dB**，把音量滑块往上推一点即可。
+- 首次全量分析 510 首约 10–20 分钟（192kHz 的歌偏慢），之后只处理增量。分析期间会占一些 CPU。
+- 没有 `vendor/ffmpeg.exe` 时响度归一化静默失效（控制台警告），播放本身不受影响。
+
 ## 动效
 
 ### 翻牌
@@ -191,6 +241,8 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 - 按钮按压：`scale(0.94)`，松开 280ms 回弹。
 - 搜索框的 ✕ 用 `top: calc(50% - 11px)` 居中，不能用 `translateY`——全局按压的 `transform: scale()` 会把它顶掉。
 - 单击歌曲 5 秒淡隐（第 4 秒开始渐隐），队列里同样。
+- 卡片候选行有 `content-visibility: auto`：400 行的展开布局从 35ms 降到 9ms。`contain-intrinsic-size` 填的是**内容盒**高度 22px（+上下 padding 14 = 行高 36），填成 36 会让视口外的行按 50px 估算，展开定位偏出约 1600px。
+- 按钮不要键盘焦点环（`button:focus { outline: none }`）：点开队列后按钮获得焦点，再按 Esc 属于键盘交互，`:focus-visible` 变真，浏览器会在按钮上画一圈系统色的框。
 
 ---
 
@@ -201,6 +253,7 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 - 跳过只影响自动切歌和队列显示，手动点播照播；列表绕回第一首、随机重洗时清空。
 - 插队和跳过都只在内存里，重开清空。
 - 播放模式和音量都持久化；静音状态不存。
+- 卡片和队列里的「◎」：目标露出超过 70% 就什么都不做。目标就是正在播放那首，自带加高 + 高亮，再叠选中/淡亮会像闪白一下。
 
 ---
 
@@ -218,10 +271,12 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
 产物：
 
-- **目录版** `release\win-unpacked\`，约 360 MB，启动 0.6–1.5 秒。自己用这个。
-- **单文件版** `release\LocalMusic.exe`，约 106 MB，启动 8.7–9.2 秒（每次双击都要把 106 MB 解压成 360 MB 写进 `%TEMP%`）。发给别人用这个。
+- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。自己用这个。
+- **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。发给别人用这个。
 
-单文件版**只便携程序，不便携数据**：歌单仍然读写 `%APPDATA%\LocalMusic`，换台电脑打开是空的。
+打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
+
+单文件版**只便携程序，不便携数据**：歌单和响度缓存仍然读写 `%APPDATA%\LocalMusic`，换台电脑打开是空的（响度会重新分析）。
 
 打包前置条件：`package.json` 的 `build.electronDist` 指向 `node_modules/electron/dist`；winCodeSign 在 `%LOCALAPPDATA%\electron-builder\Cache` 里；`app-builder-bin` 已装。
 
@@ -232,20 +287,22 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 - **m4a 能不能播，看内部编码不看扩展名**。Chromium 只有 FLAC / MP3 / Opus / PCM / Vorbis / AAC 六个解码器。曾经 149 首 m4a 全是 E-AC-3（杜比），显示正常、一点就失败，已整批转成 5.1 FLAC。
 - `.wma` / `.ape` / `.aiff` / `.wv` 在扫描白名单里，但 Chromium 一个都不解。第一次播到才发现，之后变灰、禁用、自动跳过（见「不可播放」）。
 - 没有"播完停止"，列表模式是循环的；只有一首的歌单会一直重播。
+- 第一次启动（或换文件夹后第一次）要花 10–20 分钟把整库响度量一遍，期间底栏 `N` 的 title 会显示进度。量完之前 6 声道歌用 +4 dB 的临时估计。
 
 ---
 
 ## 目录
 
 ```
-index.html              界面 + 全部前端逻辑（5500 多行）
-main.js                 主进程：扫描、选文件夹、读写 settings
-preload.js              桥接：selectFolder / scanFolder / getSettings / setSettings
+index.html              界面 + 全部前端逻辑（5800 多行）
+main.js                 主进程：扫描、选文件夹、读写 settings、响度分析
+preload.js              桥接：selectFolder / scanFolder / getSettings / setSettings / getLoudness
 package.json            依赖与打包配置
+vendor/ffmpeg.exe       响度分析用（79 MB，不进 git）
 assets/                 耳机原图 + 处理脚本 + 图标矢量源
 icon.ico
 ```
 
 历史备份已在 git 里；磁盘上的 `index.html.bak-*` 和 `settings.bak-*.json` 已清掉。
 
-**如果把源码交给别人或放上 GitHub**，只需要 `main.js`、`preload.js`、`index.html`、`package.json`、`package-lock.json`、`README.md`、`icon.ico`、`assets/`。`release/`、`app/`、`node_modules/` 不进仓库。
+**如果把源码交给别人或放上 GitHub**，只需要 `main.js`、`preload.js`、`index.html`、`package.json`、`package-lock.json`、`README.md`、`icon.ico`、`assets/`；要带响度归一化再把 `vendor/ffmpeg.exe` 也带上（它不进 git，79 MB）。`release/`、`app/`、`node_modules/` 不进仓库。
