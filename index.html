@@ -2269,6 +2269,10 @@
     let selectedFadeTimer = null
     let selectedClearTimer = null
     let playMode = 'list'
+    /* 顺序从哪儿来：'list' 队列顺序 / 'shuffle' 这一轮的洗牌序。
+       playMode 管「播完怎么办」，orderMode 管「下一首按哪套顺序走」；
+       单曲只是播完重播的开关，切到单曲时 orderMode 保持不变。 */
+    let orderMode = 'list'
     let dragSrcId = null
     let menuTargetId = null
     let nextQueue = []
@@ -2671,9 +2675,8 @@
         addSongBtn.style.display = 'none'
       }
 
-      // 「未分组」只对曲库有意义：其他歌单里的歌本来就都在自己的歌单里
-      nextUngBtn.style.display = (pl && pl.isDefault) ? '' : 'none'
-      // 「定位到无法播放」：当前歌单里真有坏歌才出现
+      // 「未分组」和「无法播放」都是条件出现的按钮：没有可定位的目标就藏起来
+      updateUngroupedBtn()
       updateUnplayableBtn()
 
       if (!songs.length) {
@@ -3109,6 +3112,15 @@
       updateUnplayableBtn()
     }
 
+    /* 「定位到未分组」只在曲库出现，而且真的还有未分组的歌才露出来。
+       判据和 ⊘ 一样：不是「有没有这个功能」，是「现在点它有没有东西可去」。
+       非曲库短路，不白遍历一遍全库。 */
+    function updateUngroupedBtn () {
+      const pl = getPlaylist(currentPlaylistId)
+      nextUngBtn.style.display =
+        (pl && pl.isDefault && ungroupedPaths().size > 0) ? '' : 'none'
+    }
+
     /* 定位按钮只在「当前歌单里真有坏歌」时出现。播失败 / 播成功之后都要当场重算，
        不能等下一次 renderMain —— 那会重建整个列表、把滚动位置冲掉。 */
     function updateUnplayableBtn () {
@@ -3147,7 +3159,7 @@
         if (queueMenu.classList.contains('show')) renderQueue()
       }
       // 用户自己挑歌 = 重新洗一轮随机顺序；next/prev 内部推进时不动它
-      if (!auto && playMode === 'shuffle') {
+      if (!auto && orderMode === 'shuffle') {
         rebuildShuffleSeqKeepHistory(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
       }
       loopOnePath = loop ? item.path : null
@@ -3192,6 +3204,8 @@
       updatePickerAct(currentPath)
       updatePlaylistStates()
       updateQueuePlaying(prev, currentPath)
+      // 队列开着时，跟着正在播放那首走：出了视口就翻回首行（70% 以内不动）
+      ensureQueuePlayingVisible()
       // 队列双击时 manual=true，不把主列表翻走；上一首/下一首按钮现在也跟随
       if (!manual) ensurePlayingVisible()
     }
@@ -3211,7 +3225,7 @@
       const direction = rRect.top < scRect.top ? 'down' : 'up'
       // 列表模式贴第一行（顺着往下看的语义）；随机模式是跳着播的，
       // 贴边不够醒目，用「定位」那套居中，像被带到那首歌面前。
-      flipScrollTo({ focusPath: currentPath, align: playMode === 'shuffle' ? 'center' : 'top', direction, force: true })
+      flipScrollTo({ focusPath: currentPath, align: orderMode === 'shuffle' ? 'center' : 'top', direction, force: true })
     }
 
     /* ---------- 随机播放：预生成一整轮顺序，而不是每次现抽一根 ----------
@@ -3276,7 +3290,7 @@
         resumeAt = songs.findIndex(it => it.path === queueAnchor)
         queueAnchor = null
       }
-      if (playMode === 'shuffle') {
+      if (orderMode === 'shuffle') {
         ensureShuffleSeq(songs)
         shufflePos += 1
         if (shufflePos >= shuffleSeq.length) {
@@ -3325,7 +3339,7 @@
       const pl = getPlaylist(playingPlaylistId)
       const songs = songsOf(pl)
       if (!songs.length) return
-      if (playMode === 'shuffle') {
+      if (orderMode === 'shuffle') {
         ensureShuffleSeq(songs)
         let guard = 0
         do {
@@ -3498,7 +3512,7 @@
           const songs = currentSongs()
           const idx = focus ? songs.findIndex(it => it.path === focus) : -1
           let align = 'center'
-          if (!(opts && opts.focusPath)) align = playMode === 'list' ? 'top' : 'center'
+          if (!(opts && opts.focusPath)) align = orderMode === 'list' ? 'top' : 'center'
           if (idx >= 0) {
             const row = listEl.querySelectorAll('.row')[idx]
             if (row) {
@@ -4187,7 +4201,12 @@
       pickerDirty = true
       savePlaylists()
 
-      songCountEl.textContent = `${songsOf(cur).length} 首`
+      // 主列表当场就变：加进来的这首会亮一下（freshPaths），别的歌各回各位。
+      // 重绘是整表重建，把 scrollTop 原样写回，视口停在你刚才看的地方。
+      const scroller = document.querySelector('.list-scroll')
+      const keepTop = scroller ? scroller.scrollTop : 0
+      renderMain()
+      if (scroller) scroller.scrollTop = keepTop
 
       const group = rowEl.closest('.pk-group')
       rowEl.classList.add('leaving')
@@ -4451,7 +4470,8 @@
       // 歌曲行同理：灰歌的行右键会直接弹「定位到文件夹」。
       if (!e.target.closest('.pl-item') && !e.target.closest('#list .row')) hideAllMenus()
       if (queueMenu.classList.contains('show') &&
-          !e.target.closest('#queueMenu') && !e.target.closest('#queueBtn')) {
+          !e.target.closest('#queueMenu') && !e.target.closest('#queueBtn') &&
+          !e.target.closest('footer') && !e.target.closest('.side-player')) {
         closeQueueMenu()
       }
       if (batchStage && !e.target.closest('#list')) exitBatch()
@@ -4723,19 +4743,15 @@
       else queueOrder.splice(to + 1, 0, moving)
     }
 
-    /* 列出当前「播放来源歌单」的歌曲，正在播的那首高亮。
-       **随机模式下按预生成的 shuffleSeq 排**，这样能看出「接下来播什么」；
-       列表模式就按歌单原顺序。 */
-    function renderQueue () {
-      const pl = getPlaylist(playingPlaylistId) || getPlaylist('library')
+    /* 队列这一刻真正会显示的歌、按什么顺序。渲染和「切模式判据」共用这一份，
+       免得判的是裸数据、画的是另一套。它含两个过滤：本轮跳过的歌不显示，
+       插队歌插到当前播放后面。 */
+    function queueDisplayList (pl) {
+      if (!pl) return []
       const songs = songsOf(pl)
-      queuePlName.textContent = pl ? pl.name : '曲库'
-      if (!songs.length) {
-        queueList.innerHTML = '<div class="search-empty">这个歌单还没有歌</div>'
-        return
-      }
+      if (!songs.length) return []
       let list
-      if (playMode === 'shuffle') {
+      if (orderMode === 'shuffle') {
         ensureShuffleSeq(songs)
         const byPath = new Map(songs.map(s => [s.path, s]))
         const ordered = shuffleSeq.map(p => byPath.get(p)).filter(Boolean)
@@ -4747,7 +4763,32 @@
         list = queueOrder.map(p => byPath.get(p)).filter(Boolean)
       }
       list = list.filter(it => !skippedPaths.has(it.path))
-      list = applyNextQueue(list)
+      return applyNextQueue(list)
+    }
+
+    function queueDisplayPaths () {
+      return queueDisplayList(getPlaylist(playingPlaylistId) || getPlaylist('library'))
+        .map(it => it.path)
+    }
+
+    /* 整段顺序是否一模一样。切模式翻不翻就看它。 */
+    function sameSeq (a, b) {
+      if (a.length !== b.length) return false
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false
+      }
+      return true
+    }
+
+    function renderQueue () {
+      const pl = getPlaylist(playingPlaylistId) || getPlaylist('library')
+      queuePlName.textContent = pl ? pl.name : '曲库'
+      const songs = songsOf(pl)
+      if (!songs.length) {
+        queueList.innerHTML = '<div class="search-empty">这个歌单还没有歌</div>'
+        return
+      }
+      const list = queueDisplayList(pl)
       queueList.innerHTML = list.map(it => `
         <div class="queue-item${it.path === currentPath ? ' playing' : ''}${unplayablePaths.has(it.path) ? ' unplayable' : ''}" data-path="${escapeHtml(it.path)}" draggable="true">
           ${it.path === currentPath ? BARS : ''}
@@ -4803,6 +4844,143 @@
       })
     }
 
+    /* ---------- 切播放模式时的「整列换一轮」 ----------
+       切完模式，队列的整段顺序真的变了才走波浪翻转（和切歌单同一套语言）；
+       没变就不动。进单曲不判（它只是中间站），离开单曲时拿进单曲前的
+       整段顺序比。波浪只从视口首行扫到视口末行 —— 队列可能有 500 行，
+       全扫要十几秒。 */
+
+    const QFLIP_STAGGER = 12     // 行矮、视口只有十来行，错峰比主列表小得多
+    const QFLIP_OUT_MS = 220     // 和 .queue-item.q-flip-out 的时长对齐
+    const QFLIP_IN_MS = 310      // 和 .queue-item.q-flip-in 的时长对齐
+
+    /* 每一轮一个递增代号：旧的一轮醒来发现不是最新，就只收自己的浮层，
+       不动新那一轮的行 —— 两轮可以叠着跑（和切歌单的 flipGeneration 同一套）。 */
+    let queueFlipGen = 0
+
+    function queueVisibleRows () {
+      const lr = queueList.getBoundingClientRect()
+      return [...queueList.querySelectorAll('.queue-item')].filter(el => {
+        const r = el.getBoundingClientRect()
+        return r.bottom > lr.top && r.top < lr.bottom
+      })
+    }
+
+    /* 对准正在播放的那一首：切模式是「重排」，波浪结束后甲一律贴顶 ——
+       队列是看「接下来」的窗口，甲占第一行，下面十几行全留给未来。
+       和主列表切歌单不一样（那里 list→贴顶、随机→居中）：那边换的是内容，
+       这里是同一批歌换顺序，用户要的是「从这儿开始往下放什么」。
+       目标不在队列里（被跳过、不在这个歌单）就原地不动。 */
+    function queueAlignToCurrent () {
+      if (!currentPath) return
+      const row = [...queueList.querySelectorAll('.queue-item')]
+        .find(el => el.dataset.path === currentPath)
+      if (!row) return
+      const lr = queueList.getBoundingClientRect()
+      const rr = row.getBoundingClientRect()
+      queueList.scrollTop += rr.top - lr.top
+    }
+
+    /* 重画队列、但不做波浪时用：内容可能整段换了顺序，scrollTop 还停在旧位置，
+       同一个像素落到了别的歌上。当前播放若在视口里，就把它在视口里的偏移原样还原；
+       原来就不在视口里，才贴回首行（无动画）。 */
+    function renderQueueKeepPlayingVisible () {
+      const oldList = queueList.getBoundingClientRect()
+      const oldRow = queueList.querySelector('.queue-item.playing')
+      const oldTop = oldRow ? oldRow.getBoundingClientRect().top - oldList.top : null
+      const oldH = oldRow ? oldRow.getBoundingClientRect().height : 0
+      renderQueue()
+      if (!currentPath) return
+      const row = [...queueList.querySelectorAll('.queue-item')]
+        .find(el => el.dataset.path === currentPath)
+      if (!row) return
+      if (oldTop !== null && oldH) {
+        const shown = Math.max(0, Math.min(oldTop + oldH, oldList.height) - Math.max(oldTop, 0))
+        if (shown / oldH > 0.7) {
+          // 原来那行露在视口的哪个位置，重画后还让它停在哪儿
+          const nowTop = row.getBoundingClientRect().top - queueList.getBoundingClientRect().top
+          queueList.scrollTop += nowTop - oldTop
+          return
+        }
+      }
+      if (rowVisibleRatio(row, queueList) > 0.7) return
+      queueAlignToCurrent()
+    }
+
+    async function queueFlipReorder () {
+      if (!queueMenu.classList.contains('show')) return
+      const gen = ++queueFlipGen
+      queueList.style.setProperty('--flip-dir', '1')
+
+      const overlay = document.createElement('div')
+      overlay.className = 'flip-overlay'
+      overlay.style.zIndex = '90'   /* 队列浮层自己是 80 */
+      overlay.style.setProperty('--flip-dir', '1')
+      document.body.appendChild(overlay)
+
+      const keepSel = queueSelPath
+      try {
+        /* 1. 可见行克隆到浮层，作为「翻出」的替身。位置一律实测，
+              正在播放那行比别的行高 6px，也不能按行高乘出来。 */
+        const outRows = queueVisibleRows()
+        outRows.forEach((el, i) => {
+          const r = el.getBoundingClientRect()
+          const c = el.cloneNode(true)
+          c.classList.remove('q-flip-in', 'q-flip-out')
+          c.style.cssText = [
+            'position:fixed',
+            `left:${r.left}px`,
+            `top:${r.top}px`,
+            `width:${r.width}px`,
+            `height:${r.height}px`,
+            'margin:0',
+            'border-radius:7px',
+            'pointer-events:none',
+            `background:${getComputedStyle(el).backgroundColor}`,
+            'content-visibility:visible'
+          ].join(';')
+          // 浮层里若有 !important 的 delay 规则，普通内联压不住
+          c.style.setProperty('animation-delay', `${i * QFLIP_STAGGER}ms`, 'important')
+          // 时长也由常量控制，和下面的 delay 计算保持同一份来源
+          c.style.animationDuration = `${QFLIP_OUT_MS}ms`
+          c.classList.add('q-flip-out')
+          overlay.appendChild(c)
+        })
+
+        /* 2. 立刻换内容，并在翻入之前就把滚动位置对准 ——
+              翻进来看到的就是目标位置，不用翻完再滚一次。 */
+        closeQueueActs()
+        renderQueue()
+        queueAlignToCurrent()
+        if (keepSel) {
+          const again = [...queueList.querySelectorAll('.queue-item')]
+            .find(el => el.dataset.path === keepSel)
+          if (again) again.classList.add('sel')
+        }
+
+        /* 3. 翻出走到它那一拍再翻入：同一行先翻走、再翻来 */
+        const inRows = queueVisibleRows()
+        inRows.forEach((el, i) => {
+          el.style.animationDelay = `${QFLIP_OUT_MS + i * QFLIP_STAGGER}ms`
+          el.style.animationDuration = `${QFLIP_IN_MS}ms`
+          el.classList.add('q-flip-in')
+        })
+
+        const outTotal = QFLIP_OUT_MS + QFLIP_STAGGER * Math.max(0, outRows.length - 1)
+        const inTotal = QFLIP_OUT_MS + QFLIP_STAGGER * Math.max(0, inRows.length - 1) + QFLIP_IN_MS
+        await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
+        if (gen !== queueFlipGen) return   // 已被更新的一轮接管
+
+        inRows.forEach(el => {
+          el.classList.remove('q-flip-in')
+          el.style.animationDelay = ''
+          el.style.animationDuration = ''
+        })
+      } finally {
+        overlay.remove()
+      }
+    }
+
     /* 切歌时同步队列里的「正在播放」高亮。
        只切 class，不重建列表 —— 重建会把单击选中和滚动位置一起冲掉。 */
     function updateQueuePlaying (prevPath, nextPath) {
@@ -4821,8 +4999,8 @@
       queueMenu.classList.remove('closing')
       queueMenu.classList.add('show')
       renderQueue()
-      const cur = queueList.querySelector('.queue-item.playing')
-      if (cur) cur.scrollIntoView({ block: 'center' })
+      // 打开就把正在播放那首贴到首行，不是居中 —— 队列是看「接下来放什么」的
+      queueAlignToCurrent()
     }
 
     /* 收起：面板压成一条线，线缩成一个点，点消失（打开的反向） */
@@ -5043,9 +5221,17 @@
         skippedPaths.add(path)
         cutCurrent = path === currentPath
       }
-      // 暂停状态下跳过：只换歌，不出声
-      if (cutCurrent) next(false, !wasPaused)
-      if (queueMenu.classList.contains('show')) renderQueue()
+      // 先按住跟随：next() 里会切歌并尝试跟随，但下面紧接着的 renderQueue
+      // 会把跟随的动画冲掉。等重画完再统一补一次，位置和动画都不丢。
+      if (cutCurrent) {
+        queueFollowPaused = true
+        next(false, !wasPaused)
+        if (queueMenu.classList.contains('show')) renderQueue()
+        queueFollowPaused = false
+        ensureQueuePlayingVisible()
+      } else if (queueMenu.classList.contains('show')) {
+        renderQueue()
+      }
     }
 
     /* 队列里点「跳过」：操作条先收起（调用处已经触发了 closeQueueActs），
@@ -5057,6 +5243,10 @@
 
       const cutCurrent = path === currentPath
       const wasPaused = audio.paused
+
+      // 补位要按「旧位置」算位移；跟随一旦在 next() 里滚了队列，位移就全错位，
+      // 所以先按住，等补位落定再放（见下面 setTimeout）。
+      queueFollowPaused = true
 
       // closeQueueActs 的抽屉是 200ms，等它收完再动
       await new Promise(r => setTimeout(r, 210))
@@ -5092,7 +5282,13 @@
         })
       })
       setTimeout(() => {
-        now.forEach(el => { el.style.transition = '' })
+        // 补位的 transform 必须清掉：跟随要按行的真实位置滚动，
+        // 残留的 translateY 会让贴顶偏出十几像素。
+        now.forEach(el => { el.style.transition = ''; el.style.transform = '' })
+        queueFollowPaused = false
+        // 只有跳过的是正在播放那首（这次真的切了歌）才补跟随；
+        // 跳过别的歌不该把用户自己滚到的位置拽回来
+        if (cutCurrent) ensureQueuePlayingVisible()
       }, 240)
     }
 
@@ -5107,7 +5303,7 @@
       if (!row) return
       const pl = getPlaylist(playingPlaylistId)
       // 列表模式下曲库不可拖（顺序是扫描出来的）；随机模式拖的是洗牌顺序，任何歌单都可以
-      if (!pl || (playMode !== 'shuffle' && pl.isDefault)) { e.preventDefault(); return }
+      if (!pl || (orderMode !== 'shuffle' && pl.isDefault)) { e.preventDefault(); return }
       if (unplayablePaths.has(row.dataset.path)) { e.preventDefault(); return }
       queueDragPath = row.dataset.path
       row.classList.add('dragging')
@@ -5138,7 +5334,7 @@
       queueList.querySelectorAll('.queue-item').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'))
       if (!pl || !targetPath || targetPath === moving) return
 
-      if (playMode === 'shuffle') {
+      if (orderMode === 'shuffle') {
         // 随机模式：拖的是这一轮的洗牌顺序。改 shuffleSeq，
         // 再把 shufflePos 重新钉在当前播放那首上 —— 否则游标会指错人。
         ensureShuffleSeq(songsOf(pl))
@@ -5176,8 +5372,14 @@
        可见行克隆到浮层翻走，队列立刻滚，新可见行按「屏幕位置」翻入，
        两段并行，中间不空；方向也按目标在视口的上/下方决定。 */
     let queueFlipping = false
+    /* 进单曲那一刻的整段显示顺序；离开单曲时拿它决定翻不翻。
+       单曲期间用户自己拖队列 / 跳过歌不更新它 —— 那些变化不参与判定。 */
+    let singleEntryOrder = null
+    /* 自动跟随的两个闸：paused 用于跳过动画期间按住，pending 用于连切时补最后一刀 */
+    let queueFollowPaused = false
+    let queueFollowPending = false
 
-    async function flipQueueToPlaying () {
+    async function flipQueueToPlaying ({ align = 'center' } = {}) {
       if (queueFlipping) return
       const cur = queueList.querySelector('.queue-item.playing')
       if (!cur) return
@@ -5231,8 +5433,14 @@
         })
         clones.forEach(c => c.classList.add('q-flip-out'))
 
-        // 翻出的同时立刻滚
-        cur.scrollIntoView({ block: 'center' })
+        // 翻出的同时立刻滚。手动 ◎ 是「带到面前」，居中；
+        // 自动跟随是「接下来放什么」，把它压到首行，下面全留给未来。
+        if (align === 'top') {
+          const lr = queueList.getBoundingClientRect()
+          queueList.scrollTop += cur.getBoundingClientRect().top - lr.top
+        } else {
+          cur.scrollIntoView({ block: 'center' })
+        }
 
         const cloneInfo = clones.map(c => ({
           top: c.getBoundingClientRect().top,
@@ -5257,7 +5465,26 @@
       } finally {
         overlay.remove()
         queueFlipping = false
+        // 动画期间又切了歌（连按「下一首」）：补一次，别让最后一次漏跟
+        if (queueFollowPending) {
+          queueFollowPending = false
+          ensureQueuePlayingVisible()
+        }
       }
+    }
+
+    /* 队列开着时让「正在播放」留在面板里 —— 和主列表 ensurePlayingVisible 同一个约定：
+       露出超过 70% 就不动（目标自带高亮，再翻只是白费），否则做一次逐行波浪。
+       队列是看「接下来放什么」的窗口，所以贴首行，不像手动 ◎ 那样居中。 */
+    function ensureQueuePlayingVisible () {
+      if (queueFollowPaused) return
+      if (!queueMenu.classList.contains('show') || !currentPath) return
+      const row = [...queueList.querySelectorAll('.queue-item')]
+        .find(el => el.dataset.path === currentPath)
+      if (!row) return
+      if (rowVisibleRatio(row, queueList) > 0.7) return
+      if (queueFlipping) { queueFollowPending = true; return }
+      flipQueueToPlaying({ align: 'top' })
     }
 
     document.getElementById('queueLocateBtn').onclick = e => {
@@ -5268,6 +5495,9 @@
     document.addEventListener('click', e => {
       if (!queueMenu.classList.contains('show')) return
       if (e.target.closest('#queueMenu') || e.target.closest('#queueBtn')) return
+      // 底侧栏是一个 L 形：横着的 footer + 左下角的耳机槽。
+      // 这上面的操作（播放、切歌、拖进度、音量）随时可用，不等队列先收起来。
+      if (e.target.closest('footer') || e.target.closest('.side-player')) return
       closeQueueMenu()
     })
 
@@ -5279,24 +5509,66 @@
     modeMenu.addEventListener('click', async e => {
       const item = e.target.closest('.menu-item')
       if (!item) return
+      const nextMode = item.dataset.mode
+      // 点当前模式：什么都不做。列表→列表本来就不该动队列，
+      // 随机→随机也不该白洗一轮 —— 同一套逻辑。
+      if (nextMode === playMode) { modeMenu.classList.remove('show'); return }
+
       const prevMode = playMode
-      playMode = item.dataset.mode
-      // 切进随机模式时立刻洗一轮，这样「下一首」从此刻起就是确定的
-      if (playMode === 'shuffle') {
+      const queueOpen = queueMenu.classList.contains('show')
+      // 判据是整段显示顺序：切之前一份，切之后一份，整段比较。
+      // 进单曲时把这一份存下来，离开时拿它比；单曲期间用户自己
+      // 拖队列 / 跳过歌不更新它 —— 那些变化不参与判定。
+      let entryOrder = null
+      if (queueOpen && nextMode === 'single') entryOrder = queueDisplayPaths()
+      const beforeOrder = (queueOpen && nextMode !== 'single' && prevMode !== 'single')
+        ? queueDisplayPaths()
+        : null
+
+      playMode = nextMode
+      // 顺序来源单独记：切到单曲不改变它 —— 单曲只是「播完重播」的开关
+      if (nextMode === 'shuffle') {
+        orderMode = 'shuffle'
+        // 切进随机模式时立刻洗一轮，这样「下一首」从此刻起就是确定的
         rebuildShuffleSeq(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), currentPath)
-      } else if (prevMode === 'shuffle') {
-        // 从随机切回顺序：队列跟上主列表，洗掉随机模式里拖过的顺序
-        const pl = getPlaylist(playingPlaylistId)
-        if (pl) {
-          queueOrder = songsOf(pl).map(s => s.path)
-          queueOrderOwner = pl.id
+      } else if (nextMode === 'list') {
+        const wasShuffle = orderMode === 'shuffle'
+        orderMode = 'list'
+        // 离开随机：队列跟上主列表，洗掉随机模式里拖过的顺序
+        if (wasShuffle) {
+          const pl = getPlaylist(playingPlaylistId)
+          if (pl) {
+            queueOrder = songsOf(pl).map(s => s.path)
+            queueOrderOwner = pl.id
+          }
         }
       }
       updateModeButton()
-      // 队列开着时，切模式后的顺序立刻反映到面板上（随机切洗牌序、切回列表切 Q）
-      reorderQueueAnimated()
+
+      if (queueOpen) {
+        if (nextMode === 'single') {
+          // 进单曲：orderMode 没变，队列内容本来就没变，不翻也不必重画
+          singleEntryOrder = entryOrder
+        } else if (prevMode === 'single') {
+          // 出单曲：和进单曲前的那一份比，整段不同才翻
+          const entry = singleEntryOrder
+          singleEntryOrder = null
+          const after = queueDisplayPaths()
+          if (entry && !sameSeq(entry, after)) queueFlipReorder()
+          else if (!entry) renderQueueKeepPlayingVisible()
+          // entry 存在且相同：内容和进入单曲前一样，重画只会白重建
+        } else {
+          // 列表 ↔ 随机直连：和切之前比
+          const after = queueDisplayPaths()
+          if (beforeOrder && !sameSeq(beforeOrder, after)) queueFlipReorder()
+          else if (!beforeOrder) renderQueueKeepPlayingVisible()
+        }
+      } else {
+        singleEntryOrder = null
+      }
+
       modeMenu.classList.remove('show')
-      await window.player.setSettings({ playMode })
+      await window.player.setSettings({ playMode, orderMode })
     })
 
     function updateModeButton () {
@@ -5561,9 +5833,14 @@
       if (e.target.closest('.pl-more')) return
       e.stopPropagation()
       plMoreMenu.classList.remove('show')
+      // 队列也开着就一并收掉：这一次点击只用来关浮层
+      if (queueMenu.classList.contains('show')) closeQueueMenu()
     }, true)
 
     playlistList.addEventListener('click', e => {
+      // 队列展开时，左栏这一次点击只负责收队列（由 document 上的处理器收），
+      // 不切歌单、不弹「⋯」—— 再点一次才生效。
+      if (queueMenu.classList.contains('show')) return
       const moreBtn = e.target.closest('.pl-more')
       if (moreBtn) {
         e.stopPropagation()
@@ -5580,6 +5857,8 @@
       const item = e.target.closest('.pl-item')
       if (!item) return
       e.preventDefault()
+      // 队列展开时，右键左栏也只收队列，不弹歌单菜单。
+      if (queueMenu.classList.contains('show')) return
       // 右键视同左键点这一行的「⋯」：菜单从按钮下方展开，不跟着鼠标跑
       const moreBtn = item.querySelector('.pl-more')
       const rect = (moreBtn || item).getBoundingClientRect()
@@ -5874,6 +6153,13 @@
     ;(async () => {
       const settings = await window.player.getSettings()
       if (settings.playMode && MODES.includes(settings.playMode)) playMode = settings.playMode
+      // 顺序来源：新设置直接读；老设置没有这个字段时，
+      // 随机才算随机，单曲/列表都按列表 —和改之前的行为一致
+      if (settings.orderMode === 'list' || settings.orderMode === 'shuffle') {
+        orderMode = settings.orderMode
+      } else {
+        orderMode = playMode === 'shuffle' ? 'shuffle' : 'list'
+      }
       if (typeof settings.volume === 'number' && isFinite(settings.volume)) {
         userVolume = Math.max(0, Math.min(1, settings.volume))
         volEl.value = String(userVolume)
