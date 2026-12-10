@@ -1,6 +1,6 @@
 # 本地音乐（LocalMusic）
 
-一个本地音乐播放器。Electron 外壳，界面是一个 5800 多行的 `index.html`（原生 JS、无框架、无构建步骤）。扫描本地文件夹里的音频，按歌单组织，支持歌单、队列、随机、搜索、添加歌曲卡片、响度归一化。
+一个本地音乐播放器。Electron 外壳，界面是一个 6200 多行的 `index.html`（原生 JS、无框架、无构建步骤）。扫描本地文件夹里的音频，按歌单组织，支持歌单、队列、随机、搜索、添加歌曲卡片、响度归一化。
 
 代码量不大，但播放顺序这一块绕，下面「播放逻辑」和「顺序层」两节是真正要记住的。
 
@@ -16,13 +16,13 @@ node_modules\electron\dist\electron.exe .
 
 **启动前必须清掉 `ELECTRON_RUN_AS_NODE`。** 不清的话 Electron 会以纯 Node 模式运行，窗口一个都不出，报错是 `Cannot read properties of undefined (reading 'whenReady')` —— 这个错完全不指向病根。
 
-桌面快捷方式「本地音乐」指向的是**源码版**（`electron.exe` + 参数 `.`）。所以改了 `index.html` 重启就生效，不需要打包。`release\` 里的两份是分发用的，源码改了它们不会自己更新。
+桌面快捷方式「本地音乐」现在指向**打包版**（`release\win-unpacked\LocalMusic.exe`）。改了 `index.html` 要重新打包才会生效；开发时用上面的命令直接跑源码版，改完重启即可，不用打包。`release\LocalMusic.exe` 是单文件版，发给别人用。
 
 ## 数据
 
 `%APPDATA%\LocalMusic\settings.json`，开发版和打包版共用（`main.js` 顶部强制 `app.setPath('userData', …)`）。
 
-里面存：歌单（名字、收录的歌、添加顺序、排序规则、上次播放、**上次手动排序**）、当前歌单、播放模式、音量、**播放失败过的歌**、上次扫描的目录、**响度归一化开关**。
+里面存：歌单（名字、收录的歌、添加顺序、排序规则、上次播放、**上次手动排序**）、当前歌单、播放模式（`playMode`）与顺序来源（`orderMode`）、音量、**播放失败过的歌**、上次扫描的目录、**响度归一化开关**。
 
 同目录下还有 `loudness.json`：每首歌的响度测量结果（LUFS + 峰值 + 文件 mtime/size）。可以删，删了下次启动会重新分析。
 
@@ -70,15 +70,18 @@ node_modules\electron\dist\electron.exe .
 
 ### 播放模式
 - 列表：按队列顺序走，走到头绕回第一首。
-- 单曲：当前这首播完重播。
+- 单曲：当前这首播完重播。**它只是「播完重播」的开关，不改顺序**——从随机进来，「下一首 / 上一首」仍按这一轮的洗牌序走；从列表进来，仍按队列顺序走。队列显示也保持进入前的那套顺序。
 - 随机：预生成一整轮顺序（一轮内不重复），「下一首」是确定的。
 
+`playMode` 管「播完怎么办」，`orderMode`（`list` / `shuffle`）管「下一首按哪套顺序走」。切到单曲时 `orderMode` 不变；切到列表 / 随机才改它。
+
 ### 队列（右下角 ☰）
-- 显示「接下来放什么」。
+- 显示「接下来放什么」。打开面板时，正在播放那首贴首行（不是居中）。
 - 单击选中（5 秒淡隐），双击播放 / 暂停。
 - 右键：下首播放 / 单曲循环 / 跳过，从行下滑出。
-- 拖拽排序：只影响本轮播放顺序，不动歌单。随机模式下拖的是这一轮的洗牌顺序（`shuffleSeq`），拖完立即生效。
-- 顶栏 ◎ 定位到正在播放；已经在视口里就不动，只有真的跑出视野才翻。
+- 拖拽排序：只影响本轮播放顺序，不动歌单。`orderMode` 是随机时拖的是这一轮的洗牌顺序（`shuffleSeq`），是列表时拖的是 `queueOrder`；单曲继承进入前的那套，拖拽跟着走。
+- 切歌后，正在播放那首露出不到 70% 时，自动做一次逐行波浪把它翻回首行；连按下一首时，动画收尾会补翻最后一次。
+- 顶栏 ◎ 定位到正在播放，居中；已经在视口里（露出超过 70%）就不动。
 
 ### 歌单
 - 左栏增删改名；拖拽歌单排序。
@@ -139,13 +142,17 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 
 ### next() 三段
 
+顺序看 `orderMode`，不是 `playMode`——单曲只是播完重播的开关。
+
 1. **插队队列**（`nextQueue`）：FIFO，先点先播。
-2. **随机**：`shuffleSeq` 预生成一轮，`shufflePos+1`；越界重洗；跳过 `skippedPaths`。
-3. **列表**：按 `queueOrder` 走，取模循环。
+2. **随机**（`orderMode === 'shuffle'`）：`shuffleSeq` 预生成一轮，`shufflePos+1`；越界重洗；跳过 `skippedPaths`。
+3. **列表**（`orderMode === 'list'`）：按 `queueOrder` 走，取模循环。
 
 插队队列走完后，用 `queueAnchor`（第一次插队时正在播的那首）接回**它的下一首**。
 
 ### prev()
+
+同样看 `orderMode`。
 
 - 随机：`shufflePos-1`，夹在 0 以上，不回绕。
 - 列表：`queueOrder` 前一首，绕回末尾。
@@ -153,7 +160,7 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 
 ### 手动上一首 / 下一首
 
-和自动切歌一样会跟随列表：目标露出超过 70% 就不动，否则翻页——列表模式贴第一行，随机模式居中。队列双击不跟随（`manual: true`）。
+和自动切歌一样会跟随列表：目标露出超过 70% 就不动，否则翻页——`orderMode` 是列表时贴第一行，是随机（或从随机进单曲）时居中。队列双击不跟随（`manual: true`）。
 
 ### 两种循环
 
@@ -163,15 +170,16 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 
 ## 顺序层（最容易改坏的地方）
 
-三套顺序，各管各的：
+四套顺序，各管各的：
 
 | 层 | 变量 | 谁写 |
 |---|---|---|
 | 持久 | `pl.songs` | 只由规则排序（按名称 / 按时间）和增删歌决定 |
 | 会话 | `sessionOrder`（每个歌单一份） | 主列表手动拖拽；初始 = `pl.songs` |
 | 队列 | `queueOrder` | 队列拖拽；初始 = 当前列表顺序 |
+| 随机轮次 | `shuffleSeq` | 切进随机 / 一轮走完重洗；`orderMode === 'shuffle'` 时拖队列（包括从随机进单曲后的拖拽） |
 
-核心规则：**主列表是「整理顺序」，队列是「实际播放顺序」**。两者平时一样，但队列可以单独被拖动而主列表不动。
+核心规则：**主列表是「整理顺序」，队列是「实际播放顺序」**。两者平时一样，但队列可以单独被拖动而主列表不动。随机模式下另有 `shuffleSeq` 这一轮的实际顺序；单曲不产生自己的顺序，继承进入前的那套。
 
 - **主列表拖拽** → 改 `sessionOrder`，同时在 `queueOrder` 里做一次锚点移动：把那首歌放到「它在主列表里紧挨着的前一首」后面，而不是把整个队列重建。其他歌在队列里的相对位置原样保留。结果写进 `pl.manualOrder`（持久化）。拖回原位（主列表顺序没变）时不碰队列。
   - 锚点用「前一首」而不是「目标行」：目标行在 L 里和 Q 里位置不同，用「目标行 + 落在上半还是下半」会让「C 前面」和「B 后面」在队列里差一位。
@@ -180,8 +188,8 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 - **「上次使用的排序」** → 用 `pl.manualOrder` 还原 `sessionOrder`，`queueOrder` 整份重置。
 - **撤销排序** → 快照里同时存了 `sessionOrder` 和 `queueOrder`，撤销时两份一起回到操作前。
 - **新歌加进歌单** → 按它在主列表里的位置，插到队列里对应那首的后面，而不是一律补到末尾。
-- **随机模式拖拽** → 改的是这一轮的洗牌序列 `shuffleSeq`，并把游标重新钉在当前播放那首上。
-- **从随机切回列表** → `queueOrder` 整份重置为主列表顺序，洗掉随机模式里拖过的结果。
+- **随机模式拖拽** → 改的是这一轮的洗牌序列 `shuffleSeq`，并把游标重新钉在当前播放那首上。从随机进单曲后，`orderMode` 仍是随机，拖拽同样改 `shuffleSeq`。
+- **离开随机到列表** → `queueOrder` 整份重置为主列表顺序，洗掉随机模式里拖过的结果。随机→单曲→列表时，在离开单曲那一步重置；随机→单曲→随机时，重洗 `shuffleSeq`。
 - 重启后默认仍是规则排序（`pl.songs`），手动顺序要主动点「上次使用的排序」才回来。
 
 两层顺序的属主如果不清楚，很容易出现「拖了主列表，队列没变」或「队列拖了，歌单顺序也变了」这种互相污染。
@@ -231,6 +239,12 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 1. **翻出用 `animation` 不是 `transition`**。克隆行是刚插入的元素，同一帧加 class 时 transition 拿不到「变化前」的值，动画根本不播。
 2. **`#list.no-fade` 的规则排除 `.flip-in/.flip-out`**。它原本写成 `:not(.flash-soft)`，特异性压过 `.row.flip-in`，把所有翻入动画都按死了。
 
+### 队列的切模式波浪
+
+- 切播放模式后，按「整段显示顺序」判断：顺序真的变了才翻，没变不动。进单曲不算变（`orderMode` 没变），离开单曲时拿进入单曲前的整段顺序比。
+- 12ms 错峰、翻出 220ms、翻入 310ms，只扫视口可见的十几行；翻完把正在播放那首贴首行。
+- 翻出的替身行继承原行的 padding，不能写 `padding:0`——否则歌名会左移一个字符。
+
 ### 播放列表浮层
 
 - 出现：按钮上方亮一个点 → 向左拉成一条线 → 面板从线上展开（380ms 一条时间轴）。
@@ -254,6 +268,8 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 - 插队和跳过都只在内存里，重开清空。
 - 播放模式和音量都持久化；静音状态不存。
 - 卡片和队列里的「◎」：目标露出超过 70% 就什么都不做。目标就是正在播放那首，自带加高 + 高亮，再叠选中/淡亮会像闪白一下。
+- 点当前模式不做事：列表→列表、随机→随机都不动队列；随机也不再白洗一轮。
+- 单曲继承进入前的顺序：从随机进单曲，队列仍是随机序、下一首仍按洗牌序走；从列表进单曲，仍按队列顺序走。
 
 ---
 
@@ -271,7 +287,7 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
 产物：
 
-- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。自己用这个。
+- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。自己用这个；桌面快捷方式「本地音乐」指向 `release\win-unpacked\LocalMusic.exe`。
 - **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。发给别人用这个。
 
 打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
@@ -294,7 +310,7 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 ## 目录
 
 ```
-index.html              界面 + 全部前端逻辑（5800 多行）
+index.html              界面 + 全部前端逻辑（6200 多行）
 main.js                 主进程：扫描、选文件夹、读写 settings、响度分析
 preload.js              桥接：selectFolder / scanFolder / getSettings / setSettings / getLoudness
 package.json            依赖与打包配置
