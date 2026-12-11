@@ -2053,12 +2053,12 @@
         <div class="tools-right">
           <button class="icon-btn" id="addSongBtn" title="往歌单添加歌曲" style="display:none">+</button>
           <div class="sort-wrap" id="sortWrap" style="display:none">
-            <button class="select" id="sortBtn">按时间排序</button>
+            <button class="select" id="sortBtn">手动排序</button>
             <div class="sort-menu" id="sortMenu">
               <div class="menu-item" data-sort="undo">撤销刚刚排序</div>
               <div class="menu-item" data-sort="added">按时间排序</div>
               <div class="menu-item" data-sort="name">按名称排序</div>
-              <div class="menu-item" data-sort="startup">上次使用的排序</div>
+              <div class="menu-item" data-sort="manual">手动排序</div>
             </div>
           </div>
         </div>
@@ -2248,19 +2248,19 @@
       { id: 'library', name: '曲库', isDefault: true, kind: 'library', songs: [], added: [], sort: 'name' }
     ]
 
-    /* 会话级顺序：本身不落盘，退出即丢（手动拖拽的结果另存 pl.manualOrder）。
-       sessionOrder 是当前显示和播放用的顺序；sortMode 说明它是怎么来的；
+    /* 会话级顺序：sessionOrder 是当前显示和播放用的顺序；sortMode 说明它是怎么来的；
        sortHistory 是排序操作的撤销栈（菜单「撤销刚刚排序」和 Ctrl+Z）。
-       手动拖拽的结果另存进每个歌单的 pl.manualOrder（持久化），
-       「上次使用的排序」就是把它取回来 —— 重启后默认仍按规则排序。 */
+
+       三种排序方式平权，没有「临时」这一层：最后一次选定谁，pl.defaultSort 就记住谁，
+       下次启动直接按它恢复。手动排序是默认 —— 手动拖拽的结果写进 pl.manualOrder，
+       拖一次就更新一次，所以「手动排序」下次打开仍然是最后一次拖出来的样子。 */
     const sessionOrder = new Map()   // playlistId -> path[]
-    const sortMode = new Map()       // playlistId -> 'manual' | 'name' | 'added' | 'startup'
-    const sortHistory = new Map()    // playlistId -> [{ order, mode, sort }]
+    const sortMode = new Map()       // playlistId -> 'manual' | 'name' | 'added'
+    const sortHistory = new Map()    // playlistId -> [{ order, mode, sort, manualOrder, defaultSort }]
     const SORT_LABEL = {
       manual: '手动排序',
       name: '按名称排序',
-      added: '按时间排序',
-      startup: '上次使用的排序'
+      added: '按时间排序'
     }
     let currentPlaylistId = 'library'
     let playingPlaylistId = 'library'
@@ -2381,14 +2381,18 @@
       sessionOrder.set(pl.id, alignOrder(pl, orderOf(pl)))
     }
 
-    /* 一次排序操作（拖拽 / 切规则 / 恢复上次排序）之前，把当前状态压进撤销栈。
+    /* 一次排序操作（拖拽 / 切规则 / 切手动）之前，把当前状态压进撤销栈。
+       除了会话顺序，还要存 manualOrder 和 defaultSort：
+       否则撤销只回滚了显示，下一次拖拽或者下次启动会把这次撤销吃掉。
        队列属于这个歌单时连 queueOrder 一起存 —— 撤销要 L 和 Q 一起回去。 */
     function pushSortUndo (pl) {
       const stack = sortHistory.get(pl.id) || []
       const snap = {
         order: orderOf(pl).slice(),
         mode: sortMode.get(pl.id) || pl.sort,
-        sort: pl.sort
+        sort: pl.sort,
+        manualOrder: (pl.manualOrder || []).slice(),
+        defaultSort: pl.defaultSort || 'manual'
       }
       // 队列有自己的手动调整，撤销要回到操作前的完整状态，所以队列属于它时连 Q 一起存
       if (queueOrderOwner === pl.id) snap.queue = queueOrder.slice()
@@ -2397,12 +2401,14 @@
       sortHistory.set(pl.id, stack)
     }
 
-    /* 撤销上一次排序：L 和 Q 一起回到操作前。有就撤，返回 true。 */
+    /* 撤销上一次排序：顺序、手动存档、默认规则、队列一起回到操作前。有就撤，返回 true。 */
     function undoSort (pl) {
       const stack = sortHistory.get(pl.id)
       if (!stack || !stack.length) return false
       const snap = stack.pop()
       pl.sort = snap.sort
+      pl.manualOrder = (snap.manualOrder || []).slice()
+      pl.defaultSort = snap.defaultSort || 'manual'
       applySort(pl)
       sessionOrder.set(pl.id, alignOrder(pl, snap.order))
       sortMode.set(pl.id, snap.mode)
@@ -2413,6 +2419,9 @@
       }
       renderMain()
       reorderQueueAnimated()
+      // 撤销也要落盘：manualOrder / defaultSort / pl.songs 都变了，
+      // 不写的话关掉播放器再开，撤销就被磁盘上那份旧存档吃掉了。
+      savePlaylists()
       return true
     }
 
@@ -2576,8 +2585,10 @@
       }
     }
 
-    function ruleCompare (pl, a, b) {
-      if (pl.sort === 'name') {
+    /* rule 不传就按 pl.sort（用户选中的规则）。insertByRule 会显式传：
+       手动 / 按名称都用 name，只有「按时间」才用 added。 */
+    function ruleCompare (pl, a, b, rule) {
+      if ((rule || pl.sort) === 'name') {
         const ia = songByPath(a)
         const ib = songByPath(b)
         return (ia?.name || '').localeCompare(ib?.name || '', 'zh-CN')
@@ -2586,7 +2597,7 @@
     }
 
     /* 按规则整份重排「持久顺序」。这是唯一会覆盖手动拖拽的入口 ——
-       手动顺序活在会话层（见 orderOf），不落盘。 */
+       手动顺序活在会话层（见 orderOf），不落盘，另存在 pl.manualOrder 里。 */
     function applySort (pl) {
       if (!pl || pl.isDefault) return
       pl.songs.sort((a, b) => ruleCompare(pl, a, b))
@@ -2594,10 +2605,16 @@
 
     /* 新歌按规则插进持久顺序，其他歌的相对位置一律不动。
        定位方式：先算出含它在内的理想顺序，找到它前面那一首，
-       再在实际顺序里插到那一首后面——理想顺序只用来当锚，不用来覆盖。 */
+       再在实际顺序里插到那一首后面——理想顺序只用来当锚，不用来覆盖。
+
+       规则看当前模式而不是 pl.sort：手动排序（默认）和「按名称」都按名称找位置，
+       只有用户明确选了「按时间」才按加入顺序放。这样默认状态下加歌不会跑到末尾。
+       注意这是「规则顺序里的前一首」当锚：已经拖过的手动顺序里只能取近似，
+       新歌会落在它在规则顺序里的前一首后面，不保证贴近名称上的邻居。 */
     function insertByRule (pl, path) {
+      const rule = (sortMode.get(pl.id) || pl.sort) === 'added' ? 'added' : 'name'
       const rest = pl.songs.filter(p => p !== path)
-      const ideal = [...rest, path].sort((a, b) => ruleCompare(pl, a, b))
+      const ideal = [...rest, path].sort((a, b) => ruleCompare(pl, a, b, rule))
       const i = ideal.indexOf(path)
       const anchor = i > 0 ? ideal[i - 1] : null
 
@@ -2688,6 +2705,9 @@
 
       emptyEl.style.display = 'none'
       const isDefault = pl && pl.isDefault
+      // 只有「手动排序」模式下才允许拖拽：规则排序是只读视图，
+      // 拖一下会把 manualOrder 这个手动存档冲掉，还会把模式悄悄切成手动。
+      const canDrag = !!pl && !isDefault && (sortMode.get(pl.id) || pl.sort) === 'manual'
       const ungSet = isDefault ? ungroupedPaths() : null
       listEl.classList.toggle('no-fade', !listFirstPaint)
       listFirstPaint = false
@@ -2706,7 +2726,7 @@
           <span class="col-dur" style="padding-left:28px">时长</span>
         </div>
         ${songs.map((it, i) => `
-          <div class="row${it.path === currentPath ? ' playing' : ''}${it.path === selectedPath ? ' selected' : ''}${openActsPath === it.path ? ' acts-open' : ''}${ungSet && ungSet.has(it.path) ? ' ung' : ''}${freshPaths.has(it.path) ? ' fresh' : ''}${unplayablePaths.has(it.path) ? ' unplayable' : ''}" data-index="${i}" data-path="${escapeHtml(it.path)}" draggable="${isDefault ? 'false' : 'true'}">
+          <div class="row${it.path === currentPath ? ' playing' : ''}${it.path === selectedPath ? ' selected' : ''}${openActsPath === it.path ? ' acts-open' : ''}${ungSet && ungSet.has(it.path) ? ' ung' : ''}${freshPaths.has(it.path) ? ' fresh' : ''}${unplayablePaths.has(it.path) ? ' unplayable' : ''}" data-index="${i}" data-path="${escapeHtml(it.path)}" draggable="${canDrag ? 'true' : 'false'}">
             <span class="idx"><span class="idx-num">${String(i + 1).padStart(2, '0')}</span><i class="pick"></i><i class="ung-dot"></i></span>
             <span class="cover-cell">${it.path === currentPath ? BARS_BIG : ''}</span>
             <span class="title"><span>${escapeHtml(it.name)}</span></span>
@@ -3705,7 +3725,11 @@
     async function createPlaylist () {
       const name = await openPrompt({ title: '创建歌单', placeholder: '歌单名称' })
       if (!name) return
-      playlists.push({ id: uid(), name, songs: [], added: [], sort: 'added', manualOrder: [] })
+      const id = uid()
+      // 新歌单从「手动排序」开始（默认）。排序规则统一用 name：还没拖过时，
+      // 手动顺序就是按名称排出来的，加新歌也按名称找位置。
+      playlists.push({ id, name, songs: [], added: [], sort: 'name', manualOrder: [], defaultSort: 'manual' })
+      sortMode.set(id, 'manual')
       await savePlaylists()
       renderAll()
     }
@@ -4334,7 +4358,8 @@
           songs: p.songs || [],
           added: p.added || [],
           manualOrder: p.manualOrder || [],
-          sort: p.sort || 'added',
+          sort: p.sort || 'name',
+          defaultSort: p.defaultSort || 'manual',
           lastPlayed: p.lastPlayed || null
         })),
         currentPlaylistId
@@ -4596,6 +4621,8 @@
       if (!row) return
       const pl = getPlaylist(currentPlaylistId)
       if (!pl || pl.isDefault) { e.preventDefault(); return }
+      // 规则排序下不可拖（行上的 draggable 已经是 false，这里再兜一层）
+      if ((sortMode.get(pl.id) || pl.sort) !== 'manual') { e.preventDefault(); return }
       if (e.target.closest('.row-act')) { e.preventDefault(); return }
       const songs = currentSongs()
       const item = songs[Number(row.dataset.index)]
@@ -4654,8 +4681,9 @@
       pushSortUndo(pl)
       sessionOrder.set(pl.id, next)
       // 手动拖拽只改会话顺序，不动 pl.songs（规则排序的结果）；
-      // 但把结果写进 manualOrder —— 重启后「上次使用的排序」靠它回来。
+      // 但把结果写进 manualOrder，并把「手动排序」设为默认 —— 下次启动就是这套顺序。
       pl.manualOrder = next.slice()
+      pl.defaultSort = 'manual'
       sortMode.set(pl.id, 'manual')
       // 锚点是「移动后 L 里紧挨着它的前一首」，不是目标行 ——
       // 「C 前面」和「B 后面」在 L 里是同一格，但在 Q 里会差一位。
@@ -6024,8 +6052,7 @@
       const stack = sortHistory.get(pl.id)
       const undo = sortMenu.querySelector('[data-sort="undo"]')
       if (undo) undo.classList.toggle('disabled', !(stack && stack.length))
-      const startup = sortMenu.querySelector('[data-sort="startup"]')
-      if (startup) startup.classList.toggle('disabled', !(pl.manualOrder && pl.manualOrder.length))
+      // 「手动排序」不禁用：没拖过时它退回规则顺序，仍然是个可点的选项。
       const mode = sortMode.get(pl.id) || pl.sort
       sortMenu.querySelectorAll('.menu-item').forEach(el => {
         el.classList.toggle('active', el.dataset.sort === mode)
@@ -6047,16 +6074,24 @@
         return
       }
 
-      // 上次使用的排序：回到上次退出前手动拖拽的那套顺序
-      if (kind === 'startup') {
-        const saved = pl.manualOrder
-        if (!saved || !saved.length) return
+      /* 手动排序：用手动拖拽存下的顺序；从没拖过就退回当前的规则顺序
+         （没拖过时两者本来就是同一份）。选定即默认 —— 下次启动直接恢复。
+         已经在这个状态、顺序也没变时直接返回：不压撤销栈、不重绘、不重置队列。 */
+      if (kind === 'manual') {
+        const target = (pl.manualOrder && pl.manualOrder.length)
+          ? alignOrder(pl, pl.manualOrder)
+          : pl.songs.slice()
+        const cur = orderOf(pl)
+        const same = target.length === cur.length && target.every((p, i) => p === cur[i])
+        if (same && sortMode.get(pl.id) === 'manual' && pl.defaultSort === 'manual') return
         pushSortUndo(pl)
-        sessionOrder.set(pl.id, alignOrder(pl, saved))
-        sortMode.set(pl.id, 'startup')
+        sessionOrder.set(pl.id, target)
+        sortMode.set(pl.id, 'manual')
+        pl.defaultSort = 'manual'
         syncQueueToOrder(pl)
         reorderQueueAnimated()
         renderMain()
+        await savePlaylists()
         return
       }
 
@@ -6066,6 +6101,7 @@
       pushSortUndo(pl)
       pl.sort = kind
       sortMode.set(pl.id, kind)
+      pl.defaultSort = kind
       applySort(pl)
       sessionOrder.delete(pl.id)
       syncQueueToOrder(pl)
@@ -6218,12 +6254,28 @@
           kind: p.kind || (p.isDefault ? 'library' : ''),
           songs: Array.isArray(p.songs) ? p.songs : [],
           added: Array.isArray(p.added) ? p.added : (Array.isArray(p.songs) ? p.songs.slice() : []),
-          sort: p.sort || 'added',
+          // 规则统一成 name：老歌单里存的 'added' 一并迁移，新歌一律按名称找位置。
+          // 用户主动点「按时间排序」时才会再变回 added。
+          sort: 'name',
           manualOrder: Array.isArray(p.manualOrder) ? p.manualOrder : [],
+          defaultSort: p.defaultSort || 'manual',
           lastPlayed: p.lastPlayed || null
         }))
       }
       normalizePlaylists()
+      /* 按 pl.defaultSort 恢复每个歌单的起始顺序。
+         手动排序是默认：manualOrder 有值就用它（alignOrder 会补新歌、剔掉已删的），
+         没有就不预设，让 orderOf 从 pl.songs 懒加载 —— 那正好是按名称排好的初始顺序。 */
+      for (const pl of playlists) {
+        if (pl.isDefault) continue
+        const mode = pl.defaultSort || 'manual'
+        if (mode === 'manual') {
+          if (pl.manualOrder.length) sessionOrder.set(pl.id, alignOrder(pl, pl.manualOrder))
+          sortMode.set(pl.id, 'manual')
+        } else {
+          sortMode.set(pl.id, mode)
+        }
+      }
       // 启动一律落在曲库。不恢复上次看的歌单 —— 打开播放器先看到全集。
       currentPlaylistId = 'library'
       if (getPlaylist(playingPlaylistId) === undefined) playingPlaylistId = 'library'
