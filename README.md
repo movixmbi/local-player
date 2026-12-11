@@ -1,6 +1,6 @@
 # 本地音乐（LocalMusic）
 
-一个本地音乐播放器。Electron 外壳，界面是一个 6200 多行的 `index.html`（原生 JS、无框架、无构建步骤）。扫描本地文件夹里的音频，按歌单组织，支持歌单、队列、随机、搜索、添加歌曲卡片、响度归一化。
+一个本地音乐播放器。Electron 外壳，界面是一个 6200 多行的 `index.html`（原生 JS、无框架、无构建步骤）。扫描本地文件夹里的音频，按歌单组织，支持歌单、队列、随机、排序、搜索、添加歌曲卡片、响度归一化。
 
 代码量不大，但播放顺序这一块绕，下面「播放逻辑」和「顺序层」两节是真正要记住的。
 
@@ -108,6 +108,7 @@ node_modules\electron\dist\electron.exe .
 - 「手动排序」没拖过时不禁用：点它退回当前的规则顺序（没拖过时两者本来就是同一份）。
 - 新歌按名称插入：`insertByRule` 看当前模式，手动和按名称都按名称找位置，只有「按时间」才按加入顺序放。已经拖过的手动列表里只能取近似——新歌落在它在规则顺序里的前一首后面，不保证贴近名称上的邻居。
 - `Ctrl+Z` 撤销排序操作（和菜单第一项同一条栈），会把手动存档和默认规则一起回滚。
+- 老数据的 `sort` 统一迁移成 `name`：以前按时间排的歌单，升级后首次打开会按名称排；点一下「按时间排序」就切回去了，切过之后它就是默认。
 
 ### 搜索
 - 顶栏搜索，结果行右侧按「这首歌在几个歌单里」横切成板块，点板块跳到该歌单并定位。
@@ -181,7 +182,7 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 | 层 | 变量 | 谁写 |
 |---|---|---|
 | 持久 | `pl.songs` | 只由规则排序（按名称 / 按时间）和增删歌决定 |
-| 会话 | `sessionOrder`（每个歌单一份） | 主列表手动拖拽；初始 = `pl.songs` |
+| 会话 | `sessionOrder`（每个歌单一份） | 主列表手动拖拽；初始 = `pl.songs`，或启动时按 `defaultSort` 从 `pl.manualOrder` 恢复 |
 | 队列 | `queueOrder` | 队列拖拽；初始 = 当前列表顺序 |
 | 随机轮次 | `shuffleSeq` | 切进随机 / 一轮走完重洗；`orderMode === 'shuffle'` 时拖队列（包括从随机进单曲后的拖拽） |
 
@@ -190,7 +191,7 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 - **主列表拖拽** → 改 `sessionOrder`，同时在 `queueOrder` 里做一次锚点移动：把那首歌放到「它在主列表里紧挨着的前一首」后面，而不是把整个队列重建。其他歌在队列里的相对位置原样保留。结果写进 `pl.manualOrder`（持久化），`pl.defaultSort` 设成 `manual`。拖回原位（主列表顺序没变）时不碰队列。
   - 锚点用「前一首」而不是「目标行」：目标行在 L 里和 Q 里位置不同，用「目标行 + 落在上半还是下半」会让「C 前面」和「B 后面」在队列里差一位。
 - **队列拖拽** → 只改 `queueOrder`，主列表完全不动。
-- **切排序规则（按名称 / 按时间）** → `pl.songs` 重排 + `sessionOrder` 重置 + `queueOrder` 整份重置为规则顺序 + 写盘。
+- **切排序规则（按名称 / 按时间）** → `pl.songs` 重排 + `sessionOrder` 重置 + `queueOrder` 整份重置为规则顺序 + `defaultSort` 写同一个值 + 写盘。
 - **「手动排序」** → 用 `pl.manualOrder` 还原 `sessionOrder`（没拖过就用 `pl.songs`），`queueOrder` 整份重置，`defaultSort` 写 `manual`。
 - **撤销排序** → 快照里同时存了 `sessionOrder`、`queueOrder`、`manualOrder`、`defaultSort`，撤销时一起回到操作前。
 - **新歌加进歌单** → 按它在主列表里的位置，插到队列里对应那首的后面，而不是一律补到末尾。

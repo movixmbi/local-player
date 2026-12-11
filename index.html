@@ -2596,8 +2596,8 @@
       return pl.added.indexOf(a) - pl.added.indexOf(b)
     }
 
-    /* 按规则整份重排「持久顺序」。这是唯一会覆盖手动拖拽的入口 ——
-       手动顺序活在会话层（见 orderOf），不落盘，另存在 pl.manualOrder 里。 */
+    /* 按规则整份重排「持久顺序」（pl.songs）。只影响规则排序的结果，
+       不碰 pl.manualOrder —— 手动存档是另一条线，点「手动排序」随时能切回去。 */
     function applySort (pl) {
       if (!pl || pl.isDefault) return
       pl.songs.sort((a, b) => ruleCompare(pl, a, b))
