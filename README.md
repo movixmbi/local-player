@@ -16,7 +16,9 @@ node_modules\electron\dist\electron.exe .
 
 **启动前必须清掉 `ELECTRON_RUN_AS_NODE`。** 不清的话 Electron 会以纯 Node 模式运行，窗口一个都不出，报错是 `Cannot read properties of undefined (reading 'whenReady')` —— 这个错完全不指向病根。
 
-桌面快捷方式「本地音乐」现在指向**打包版**（`release\win-unpacked\LocalMusic.exe`）。改了 `index.html` 要重新打包才会生效；开发时用上面的命令直接跑源码版，改完重启即可，不用打包。`release\LocalMusic.exe` 是单文件版，发给别人用。
+桌面快捷方式「本地音乐」指向**源码版**（`node_modules\electron\dist\electron.exe`，参数 `.`，工作目录就是项目根），改完 `index.html` 重启即生效，不用打包。
+
+`release\` 里的打包产物已在 2026-12-11 删掉：目录版和单文件版都落后于源码，留着白占 544 MB。要发给别人时按下面「打包」一节重新出。
 
 ## 数据
 
@@ -287,7 +289,7 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
 产物：
 
-- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。自己用这个；桌面快捷方式「本地音乐」指向 `release\win-unpacked\LocalMusic.exe`。
+- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。自己用不必出这个——源代码版已经够；出了也不用改快捷方式，快捷方式走的是源码版。
 - **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。发给别人用这个。
 
 打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
