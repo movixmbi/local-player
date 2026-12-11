@@ -3603,65 +3603,94 @@
 
       const overlay = document.createElement('div')
       overlay.className = 'flip-overlay'
+      /* 浮层只盖列表区域，但**不铺整块底色**：整块底色一盖，翻出期间下面的
+         新内容全被压住，只能等整片翻完再统一翻入 —— 那就是「视口先空一片、
+         文字才随波浪出现」。现在由每个克隆行自己铺不透明底（见下），
+         未扫到的行继续被旧内容盖着，扫到的行翻走时立刻露出新内容。 */
+      const listRect = scroller.getBoundingClientRect()
+      overlay.style.left = listRect.left + 'px'
+      overlay.style.top = listRect.top + 'px'
+      overlay.style.width = listRect.width + 'px'
+      overlay.style.height = listRect.height + 'px'
+      overlay.style.right = 'auto'
+      overlay.style.bottom = 'auto'
+      overlay.style.overflow = 'hidden'
       overlay.style.setProperty('--flip-dir', flipDir)
       document.body.appendChild(overlay)
       try {
-        /* 1. 克隆当前可见行当「翻出」的替身 —— 和切歌单同一套做法。
-           这样改滚动之后旧内容还在浮层上继续翻倒，新位置的行立刻开始翻入，
-           不用「等整片翻完再滚」，中间也就没有那段空白。 */
+        /* 0. 上一轮被接管时留下的 .flip-in 是「无主」的：同名动画不会重启，
+              留着就让这些行永远翻不动（实测：两轮不重叠时残留 16 行、动画 finished）。
+              清理权归最新一轮 —— 这里统一清一遍，被接管的那一轮不再自己清。 */
+        listEl.querySelectorAll('.row.flip-in').forEach(r => {
+          r.classList.remove('flip-in')
+          r.style.animationDelay = ''
+        })
+
+        /* 1. 克隆当前可见行当「翻出」的替身。
+              **克隆行必须自己是不透明的**：普通 .row 的底色是 transparent，
+              照抄 backgroundColor 等于翻一张透明牌，滚动后的新内容会直接从底下
+              透出来 —— 那就是「内容先变、波浪只是走过场」。
+              playing 行的暖黄是半透明，所以先垫一层 panel 再叠它。 */
         const outRows = flipTargetRows()
-        const clones = outRows.map((r, i) => {
+        const cloneInfo = outRows.map((r, i) => {
           const rect = r.getBoundingClientRect()
           const c = r.cloneNode(true)
           c.classList.remove('flip-out', 'flip-in')
+          const own = getComputedStyle(r).backgroundColor
+          const plate = (own && own !== 'transparent' && own !== 'rgba(0, 0, 0, 0)')
+            ? `linear-gradient(${own}, ${own}), var(--panel)`
+            : 'var(--panel)'
           c.style.cssText = [
-            'position:fixed',
-            `left:${rect.left}px`,
-            `top:${rect.top}px`,
+            'position:absolute',
+            `left:${rect.left - listRect.left}px`,
+            `top:${rect.top - listRect.top}px`,
             `width:${rect.width}px`,
             `height:${rect.height}px`,
             'margin:0',
             'pointer-events:none',
-            `background:${getComputedStyle(r).backgroundColor}`,
+            `background:${plate}`,
             'content-visibility:visible'
           ].join(';')
           const step = direction === 'up' ? outRows.length - 1 - i : i
-          c.style.setProperty('animation-delay', `${step * FLIP_STAGGER}ms`, 'important')
+          const delay = step * FLIP_STAGGER
+          c.style.setProperty('animation-delay', `${delay}ms`, 'important')
           overlay.appendChild(c)
-          return c
+          return { c, delay }
         })
-        clones.forEach(c => c.classList.add('flip-out'))
+        cloneInfo.forEach(o => o.c.classList.add('flip-out'))
 
-        // 2. 立刻换视口
+        // 2. 立刻换视口。新内容其实已经就位，只是被克隆行盖着看不见。
         if (desiredTop !== null) scroller.scrollTop = Math.max(0, desiredTop)
 
-        // 3. 翻入延迟按「屏幕位置」对齐，不是按歌：
-        //    滚动会让同一首歌跑到别的屏幕位置，真正会叠在一起的是「同一块屏幕
-        //    区域上的新旧两层」，所以找位置最近的那个克隆，用它的翻完时间。
-        //    距离超过一行说明这块区域原本没有内容，直接翻入。
-        //    阈值必须是一行（54）而不是半行：滚轮是任意像素，偏移经常超过 26。
-        const clonePos = clones.map(c => ({
-          top: c.getBoundingClientRect().top,
-          delay: parseFloat(c.style.animationDelay) || 0
+        /* 3. 新行跟着**自己那块屏幕位置**上的克隆一起翻，不再等整片翻完。
+              按屏幕位置配对、不按索引：滚动之后同一首歌已经换到别的位置了。
+              克隆用 80ms 从 0° 倒到 88°，新行同时用 80ms 从 -88° 立到 0°
+              （rowFlipIn 的 25.8% 正好是 80ms），一进一出落在同一行上。
+              波浪没扫到的地方，不透明的旧克隆还盖着，纹丝不动。 */
+        const cloneAt = cloneInfo.map(o => ({
+          top: o.c.getBoundingClientRect().top,
+          delay: o.delay
         }))
         const inRows = flipTargetRows()
         inRows.forEach(r => {
           const top = r.getBoundingClientRect().top
           let best = null
-          for (const cp of clonePos) {
-            const dist = Math.abs(cp.top - top)
-            if (!best || dist < best.dist) best = { dist, delay: cp.delay }
+          for (const cp of cloneAt) {
+            const d = Math.abs(cp.top - top)
+            if (!best || d < best.d) best = { d: d, delay: cp.delay }
           }
-          const d = (best && best.dist < FLIP_ROW_H) ? best.delay : 0
-          r.style.animationDelay = `${d + FLIP_OUT_MS}ms`
+          // 找不到同一块屏幕位置的克隆（那块原本在浮层范围外）：从头翻。
+          const delay = (best && best.d < FLIP_ROW_H) ? best.delay : 0
+          r.style.animationDelay = `${delay}ms`
           r.classList.add('flip-in')
         })
 
+        // 4. 两段现在并行，等最长的那段跑完
         const outTotal = flipTotalMs(outRows.length, FLIP_OUT_MS)
-        const maxIn = inRows.reduce((m, r) => Math.max(m, parseFloat(r.style.animationDelay) || 0), 0)
-        const inTotal = maxIn + FLIP_IN_MS
-        await new Promise(r => setTimeout(r, Math.max(outTotal, inTotal) + 60))
-        if (gen !== flipGeneration) return   // 已被更新的一轮接管
+        const inMax = inRows.reduce((m, r) => Math.max(m, parseFloat(r.style.animationDelay) || 0), 0)
+        setTimeout(() => overlay.remove(), outTotal + 20)
+        await new Promise(r => setTimeout(r, Math.max(outTotal, inMax + FLIP_IN_MS) + 60))
+        if (gen !== flipGeneration) return   // 已被更新的一轮接管：清理权已交给它
 
         inRows.forEach(r => {
           r.classList.remove('flip-in')
@@ -5605,9 +5634,9 @@
       document.body.classList.add('audio-paused')
     }
     audio.onended = () => {
-      playBtn.classList.remove('playing')
-      hpWrap.classList.remove('playing')
-      document.body.classList.add('audio-paused')
+      // 播放按钮 / 耳机 / body.audio-paused 的清理交给 onpause：
+      // 播完会先触发 pause，ended 里再重复一次只会让下一首的波浪
+      // 在同一帧多背一次全局样式变化，翻出的第一帧容易丢。
       if (loopOnePath && currentPath === loopOnePath) {
         audio.currentTime = 0
         audio.play()
@@ -5885,7 +5914,13 @@
       const path = menuSongPath
       songMoreMenu.classList.remove('show')
       if (act === 'skip') toggleSkip(path)
-      else if (act === 'next') enqueueNext(path)
+      else if (act === 'next') {
+        enqueueNext(path)
+        // 插队只改队列、不动主列表（设计如此），但「只改队列」的结果得当场看得见：
+        // 队列面板开着就让它立刻挪到当前播放项后面，否则要等下一次重绘才反映出来。
+        // animateQueueEnqueue 内部自己也会 enqueueNext，第二次是幂等的。
+        if (queueMenu.classList.contains('show')) animateQueueEnqueue(path)
+      }
       else if (act === 'folder') window.player.showItemInFolder(path)
       else if (act === 'loop') {
         const it = libraryItems.find(x => x.path === path)
