@@ -6,6 +6,16 @@
 
 ---
 
+## 下载
+
+不想折腾代码的，直接下打包好的版本：
+
+**[下载 LocalMusic.exe](https://github.com/movixmbi/local-player/releases/latest/download/LocalMusic.exe)** —— 免安装单文件版，双击即用。第一次启动会先把整包解压到 `%TEMP%`，比源码版慢几秒。
+
+- 播放器不带音频。打开后点左上角「本地音乐」选一个文件夹。
+- 歌单和响度缓存在 `%APPDATA%\LocalMusic`，换台电脑打开是空的。
+- 响度归一化第一次要分析整库（10–20 分钟），底栏 `N` 上能看到进度。
+
 ## 跑起来
 
 ```powershell
