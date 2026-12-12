@@ -9,16 +9,11 @@
 ## 跑起来
 
 ```powershell
-cd D:\dev\local-player
-Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-node_modules\electron\dist\electron.exe .
+npm install
+npx electron .
 ```
 
-**启动前必须清掉 `ELECTRON_RUN_AS_NODE`。** 不清的话 Electron 会以纯 Node 模式运行，窗口一个都不出，报错是 `Cannot read properties of undefined (reading 'whenReady')` —— 这个错完全不指向病根。
-
-桌面快捷方式「本地音乐」指向**源码版**（`node_modules\electron\dist\electron.exe`，参数 `.`，工作目录就是项目根），改完 `index.html` 重启即生效，不用打包。
-
-`release\` 里的打包产物已在 2026-12-11 删掉：目录版和单文件版都落后于源码，留着白占 544 MB。要发给别人时按下面「打包」一节重新出。
+如果启动时报 `Cannot read properties of undefined (reading 'whenReady')`，先在当前终端执行 `Remove-Item Env:ELECTRON_RUN_AS_NODE` 再试。这是环境变量残留，不是代码问题：它会让 Electron 以纯 Node 模式运行，窗口一个都不出，而报错完全不指向病根。干净的终端里不需要这一步。
 
 ## 数据
 
@@ -28,7 +23,7 @@ node_modules\electron\dist\electron.exe .
 
 同目录下还有 `loudness.json`：每首歌的响度测量结果（LUFS + 峰值 + 文件 mtime/size）。可以删，删了下次启动会重新分析。
 
-音频文件不在项目里，是扫描 `lastFolder` 得来的（当前 `D:\音频`）。
+音频文件不在项目里，是扫描 `lastFolder` 得来的——第一次打开时点顶栏的「本地音乐」选一个文件夹。
 
 ---
 
@@ -285,23 +280,22 @@ play(item, fromPlaylistId, { loop = false, auto = false, manual = false, autopla
 需要 electron-builder（在 devDependencies 里）。
 
 ```powershell
-cd D:\dev\local-player
 $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
 $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
-& "C:\Program Files\nodejs\npm.cmd" exec -- electron-builder --win dir      # 目录版
-& "C:\Program Files\nodejs\npm.cmd" exec -- electron-builder --win portable # 单文件
+npm exec -- electron-builder --win dir      # 目录版
+npm exec -- electron-builder --win portable # 单文件
 ```
 
 产物：
 
-- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。自己用不必出这个——源代码版已经够；出了也不用改快捷方式，快捷方式走的是源码版。
+- **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。整个文件夹压缩发人，解压就能跑，不用安装。
 - **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。发给别人用这个。
 
 打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
 
 单文件版**只便携程序，不便携数据**：歌单和响度缓存仍然读写 `%APPDATA%\LocalMusic`，换台电脑打开是空的（响度会重新分析）。
 
-打包前置条件：`package.json` 的 `build.electronDist` 指向 `node_modules/electron/dist`；winCodeSign 在 `%LOCALAPPDATA%\electron-builder\Cache` 里；`app-builder-bin` 已装。
+首次打包时 electron-builder 会自己下载 winCodeSign 之类的工具到缓存，网络不好时按上面那样设 `ELECTRON_BUILDER_BINARIES_MIRROR`。`package.json` 里 `build.electronDist` 指向 `node_modules/electron/dist`，`app-builder-bin` 在 devDependencies 里，`npm install` 之后就有。
 
 ---
 

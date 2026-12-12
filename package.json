@@ -7,7 +7,7 @@
     "start": "electron .",
     "build": "electron-builder --win portable"
   },
-  "author": "",
+  "author": "Mozhixianbi",
   "license": "MIT",
   "devDependencies": {
     "app-builder-bin": "^4.2.0",
