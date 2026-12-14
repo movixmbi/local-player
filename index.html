@@ -2200,6 +2200,8 @@
 
     const audio = new Audio()
     audio.volume = 0.8
+    /* 当前这首「本来要不要出声」：播放失败时据此决定跳过要不要自动开播 */
+    let wantsPlayback = false
 
     const MODES = ['list', 'single', 'shuffle']
 
@@ -3204,6 +3206,7 @@
 
       audio.src = item.url
       const playingPath = item.path
+      wantsPlayback = autoplay
       if (autoplay) {
         audio.play().catch(err => {
           // 快速切歌/暂停时前一次 play() 会被 abort，这不是真的失败
@@ -3408,6 +3411,7 @@
       modalTitle.textContent = title
       modalOk.textContent = '确认'
       modalBody.innerHTML = `<input class="modal-input" id="modalInput" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" />`
+      modalCancel.style.display = ''
       modalMask.classList.add('show')
       const input = document.getElementById('modalInput')
       input.focus()
@@ -3423,6 +3427,18 @@
       modalTitle.textContent = title
       modalBody.innerHTML = `<p>${escapeHtml(text)}</p>`
       modalOk.textContent = okText
+      modalCancel.style.display = ''
+      modalMask.classList.add('show')
+      return new Promise(resolve => { modalResolve = resolve })
+    }
+
+    /* 只是告诉用户一件事：只有一个「知道了」按钮 */
+    function openAlert ({ title, text }) {
+      modalMode = 'alert'
+      modalTitle.textContent = title
+      modalBody.innerHTML = `<p>${escapeHtml(text)}</p>`
+      modalOk.textContent = '知道了'
+      modalCancel.style.display = 'none'
       modalMask.classList.add('show')
       return new Promise(resolve => { modalResolve = resolve })
     }
@@ -4382,7 +4398,12 @@
         if (!currentPath) nowTitle.textContent = '—'
         console.log(`[render] ${list.length} 首，用时 ${Date.now() - started} ms`)
       } catch (err) {
-        nowTitle.textContent = '扫描失败：' + err.message
+        const message = err && err.message ? err.message : String(err)
+        nowTitle.textContent = '扫描失败'
+        // 出错了也要把界面画出来（歌单栏 / 主列表），别留一片空白
+        renderAll()
+        console.warn('[scan] 扫描失败：', err)
+        openAlert({ title: '扫描文件夹失败', text: `扫描这个文件夹时出错了：${message}` })
       } finally {
         pickBtn.classList.remove('disabled')
       }
@@ -4585,8 +4606,7 @@
       if (unplayablePaths.has(item.path)) return
       // 双击正在播的那首：暂停 / 继续，而不是从头重播
       if (item.path === currentPath && audio.src) {
-        if (audio.paused) audio.play().catch(() => {})
-        else audio.pause()
+        toggleCurrentPlayback()
         return
       }
       play(item, currentPlaylistId)
@@ -5125,8 +5145,7 @@
       if (!it) return
       if (unplayablePaths.has(it.path)) return
       if (it.path === currentPath && audio.src) {
-        if (audio.paused) audio.play().catch(() => {})
-        else audio.pause()
+        toggleCurrentPlayback()
         return
       }
       // manual: true —— 队列里点播的是用户自己选的歌，不要连带把主列表翻走
@@ -5661,21 +5680,39 @@
       playBtn.classList.remove('playing'); hpWrap.classList.remove('playing'); waveLive.classList.remove('playing')
       document.body.classList.add('audio-paused')
     }
+    /* 重播失败（文件没了 / 坏了）也走「无法播放」那套：标灰并跳下一首，
+       不能卡在无声状态。AbortError 是切歌打断，不算失败。 */
+    function replayCurrent () {
+      const path = currentPath
+      if (!path) return
+      wantsPlayback = true
+      audio.currentTime = 0
+      audio.play().catch(err => {
+        if (err && err.name === 'AbortError') return
+        if (currentPath !== path) return
+        handleUnplayable(path, true)
+      })
+    }
+
     audio.onended = () => {
       // 播放按钮 / 耳机 / body.audio-paused 的清理交给 onpause：
       // 播完会先触发 pause，ended 里再重复一次只会让下一首的波浪
       // 在同一帧多背一次全局样式变化，翻出的第一帧容易丢。
       if (loopOnePath && currentPath === loopOnePath) {
-        audio.currentTime = 0
-        audio.play()
+        replayCurrent()
         return
       }
       if (playMode === 'single') {
-        audio.currentTime = 0
-        audio.play()
+        replayCurrent()
       } else {
         next()
       }
+    }
+    /* 播放途中才出错的（解码坏了、文件被删）：play() 的 Promise 接不到，
+       在这里统一兜底。按「本来要不要出声」决定跳过时顺不顺便开播。 */
+    audio.onerror = () => {
+      if (!currentPath) return
+      handleUnplayable(currentPath, wantsPlayback)
     }
     audio.onloadedmetadata = () => {
       totalEl.textContent = fmtDuration(audio.duration)
@@ -6121,14 +6158,30 @@
       return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable
     }
 
+    /* 暂停 / 继续当前这首（列表双击、队列双击、空格、底栏播放键共用）。
+       继续失败（文件没了 / 坏了）交给「无法播放」逻辑。 */
+    function toggleCurrentPlayback () {
+      if (audio.paused) {
+        const path = currentPath
+        wantsPlayback = true
+        audio.play().catch(err => {
+          if (err && err.name === 'AbortError') return
+          if (!path || currentPath !== path) return
+          handleUnplayable(path, true)
+        })
+      } else {
+        wantsPlayback = false
+        audio.pause()
+      }
+    }
+
     function togglePlayPause () {
       if (!audio.src) {
         const item = currentSongs().find(it => it.path === selectedPath)
         if (item) play(item, currentPlaylistId)
         return
       }
-      if (audio.paused) audio.play().catch(() => {})
-      else audio.pause()
+      toggleCurrentPlayback()
     }
 
     function adjustVolumeBy (delta) {

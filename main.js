@@ -8,6 +8,21 @@ const { spawn } = require('child_process')
 // 开发版和打包版共用同一份数据目录，避免歌单分叉
 app.setPath('userData', path.join(app.getPath('appData'), 'LocalMusic'))
 
+// 单实例：同一个数据目录只允许一个播放器在跑。重复启动的实例拿不到锁，
+// 直接退出；已经开着的那个窗口被叫到前面。
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+}
+
 // 响度分析用的 ffmpeg：开发时放在 vendor/ 下，打包后由 electron-builder
 // 复制到 resources/（见 package.json 的 extraResources）。
 const FFMPEG_PATH = app.isPackaged
@@ -114,11 +129,40 @@ function settingsPath () {
   return path.join(app.getPath('userData'), 'settings.json')
 }
 
-function readSettings () {
+/* 读一个 JSON 对象；读不到 / 解析失败返回 null（不抛） */
+function readJsonObject (file) {
   try {
-    return JSON.parse(fsSync.readFileSync(settingsPath(), 'utf8'))
-  } catch {
-    return {}
+    const parsed = JSON.parse(fsSync.readFileSync(file, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+  } catch {}
+  return null
+}
+
+function readSettings () {
+  const main = readJsonObject(settingsPath())
+  if (main) return main
+  // 正式文件读不了时退回上一版备份，不能当空
+  const bak = readJsonObject(settingsPath() + '.bak')
+  if (bak) return bak
+  return {}
+}
+
+/* 原子写：先写同目录临时文件并落盘，再 rename 替换。
+   中途崩溃时旧文件还在，不会留下半截 JSON。 */
+function writeFileAtomic (target, text) {
+  const tmp = target + '.tmp-' + process.pid
+  try {
+    const fd = fsSync.openSync(tmp, 'w')
+    try {
+      fsSync.writeFileSync(fd, text, 'utf8')
+      fsSync.fsyncSync(fd)
+    } finally {
+      fsSync.closeSync(fd)
+    }
+    fsSync.renameSync(tmp, target)
+  } catch (err) {
+    try { fsSync.unlinkSync(tmp) } catch {}
+    throw err
   }
 }
 
@@ -126,8 +170,17 @@ function writeSettings (patch) {
   const next = { ...readSettings(), ...patch }
   try {
     fsSync.mkdirSync(path.dirname(settingsPath()), { recursive: true })
-    fsSync.writeFileSync(settingsPath(), JSON.stringify(next, null, 2), 'utf8')
-  } catch {}
+    // 当前文件还能读时，先留一份上一版备份；已经坏了的文件不能顶掉好的备份
+    const currentValid = readJsonObject(settingsPath())
+    if (currentValid) {
+      try {
+        writeFileAtomic(settingsPath() + '.bak', JSON.stringify(currentValid, null, 2))
+      } catch {}
+    }
+    writeFileAtomic(settingsPath(), JSON.stringify(next, null, 2))
+  } catch (err) {
+    console.warn('[settings] 保存失败：', err.message)
+  }
   return next
 }
 
@@ -328,7 +381,55 @@ function createWindow () {
     }
   })
 
-  win.loadFile('index.html')
+  /* 页面加载失败或渲染进程崩溃时，别让用户面对一个不出现的窗口：
+     把窗口显示出来，用一张最简错误页说明发生了什么。 */
+  let errorPageShown = false
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'
+  }[c]))
+  const showErrorPage = (title, detail) => {
+    if (errorPageShown || win.isDestroyed()) return
+    errorPageShown = true
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>本地音乐</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; background: #e3b36e; color: #3f3a2f; font-family: "Microsoft YaHei", sans-serif; }
+  .box { max-width: 560px; padding: 32px 36px; background: rgba(255,255,255,.55); border-radius: 14px; line-height: 1.8; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  p { margin: 0 0 8px; font-size: 14px; }
+  .hint { color: #6f6752; font-size: 13px; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <h1>${esc(title)}</h1>
+    <p>${esc(detail)}</p>
+    <p class="hint">请关闭窗口后重新打开播放器；如果还不行，请重新安装或重新解压。</p>
+  </div>
+</body>
+</html>`
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {})
+    if (!win.isVisible()) win.show()
+  }
+
+  win.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame) return
+    // -3 是被新的导航打断（正常地重新加载），不算失败
+    if (errorCode === -3) return
+    console.error('[window] 页面加载失败：', errorCode, errorDescription, validatedURL)
+    showErrorPage('播放器界面没能打开', `页面文件加载失败（${errorDescription || ('错误码 ' + errorCode)}）。`)
+  })
+  win.webContents.on('render-process-gone', (event, details) => {
+    const reason = details && details.reason ? details.reason : '未知原因'
+    console.error('[window] 渲染进程退出：', reason)
+    showErrorPage('播放器界面意外退出了', `界面进程退出了（${reason}）。`)
+  })
+
+  win.loadFile('index.html').catch(() => {}) // 失败由 did-fail-load 显示错误页
   win.once('ready-to-show', () => win.show())
 }
 
@@ -363,19 +464,23 @@ ipcMain.handle('shell:show-item', (_event, filePath) => {
   return true
 })
 
-app.whenReady().then(() => {
-  // 让 Windows 任务栏用我们自己的图标分组，而不是用 electron.exe 的默认图标
-  app.setAppUserModelId('com.local.music')
-  createWindow()
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    // 让 Windows 任务栏用我们自己的图标分组，而不是用 electron.exe 的默认图标
+    app.setAppUserModelId('com.local.music')
+    createWindow()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
+}
 
 /* 退出时：杀掉还在跑的 ffmpeg，并把没来得及防抖写盘的响度结果落盘。
    不这么做的话，下次启动会从丢失的那几首重新分析。 */
 app.on('will-quit', () => {
+  // 重复启动的第二个实例不碰响度缓存
+  if (!gotSingleInstanceLock) return
   for (const proc of loudnessProcs) {
     try { proc.kill() } catch {}
   }
