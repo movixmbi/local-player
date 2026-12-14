@@ -14,6 +14,14 @@
 
 **[下载 LocalMusic-win-x64.zip](https://github.com/movixmbi/local-player/releases/latest/download/LocalMusic-win-x64.zip)** —— 免安装目录版：解压后双击里面的 `LocalMusic.exe`。不用每次启动都解压到 `%TEMP%`，启动更快。
 
+下载慢可以试第三方 GitHub 镜像（非官方，可能失效或限速；失效就换一个，或回上面的官方链接）：
+
+- [镜像 1：gh-proxy.org](https://gh-proxy.org/https://github.com/movixmbi/local-player/releases/download/v0.1.0/LocalMusic-win-x64.zip)
+- [镜像 2：gh-proxy.com](https://gh-proxy.com/https://github.com/movixmbi/local-player/releases/download/v0.1.0/LocalMusic-win-x64.zip)
+- [镜像 3：ghproxy.net](https://ghproxy.net/https://github.com/movixmbi/local-player/releases/download/v0.1.0/LocalMusic-win-x64.zip)
+
+<!-- 发新版本时：把上面三条镜像链接里的版本号 v0.1.0 一起改成新 tag。 -->
+
 - 下载的是 zip，先解压到任意一个文件夹，再双击里面的 `LocalMusic.exe`。
 - 播放器不带音频。打开后点左上角「本地音乐」选一个文件夹。
 - 歌单和响度缓存在 `%APPDATA%\LocalMusic`，换台电脑打开是空的。
