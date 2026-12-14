@@ -4,7 +4,7 @@
 
 - 支持的格式：MP3 / FLAC / WAV / OGG / Opus / AAC。
 - 不支持的格式：.wma / .ape / .aiff / .wv （能扫到，但播不了，可通过右键定位到文件夹）
-- 
+
 - 具体的功能演示在Release中，有GIF。
 - 或者是在B站，有视频演示：BV
 
