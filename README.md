@@ -5,16 +5,17 @@
 代码量不大，但播放顺序这一块比较绕，下面「播放逻辑」和「顺序层」两节是真正要记住的。
 
 具体的功能演示在Release中，有GIF。
+或者是在B站，有视频演示：BV
 
 ---
 
 ## 下载
 
-不想折腾代码的，直接下打包好的版本：
+这里是打包好的版本：
 
-**[下载 LocalMusic-win-x64.zip](https://github.com/movixmbi/local-player/releases/latest/download/LocalMusic-win-x64.zip)** —— 免安装目录版：解压后双击里面的 `LocalMusic.exe`。不用每次启动都解压到 `%TEMP%`，启动更快。
+**[下载 LocalMusic-win-x64.zip](https://github.com/movixmbi/local-player/releases/latest/download/LocalMusic-win-x64.zip)** —— 免安装目录版：解压后双击里面的 `LocalMusic.exe`。
 
-下载慢可以试第三方 GitHub 镜像（非官方，可能失效或限速；失效就换一个，或回上面的官方链接）：
+上面这个是GitHub官方的下载链接，但是GitHub有时候下载比较慢，可以试试第三方 GitHub 镜像（镜像可能失效或限速；如果失效就换一个，或者是在B站上提醒一下我，我会换成新的镜像连接）：
 
 - [镜像 1：gh-proxy.org](https://gh-proxy.org/https://github.com/movixmbi/local-player/releases/download/v0.1.0/LocalMusic-win-x64.zip)
 - [镜像 2：gh-proxy.com](https://gh-proxy.com/https://github.com/movixmbi/local-player/releases/download/v0.1.0/LocalMusic-win-x64.zip)
