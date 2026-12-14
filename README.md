@@ -10,8 +10,9 @@
 
 不想折腾代码的，直接下打包好的版本：
 
-**[下载 LocalMusic.exe](https://github.com/movixmbi/local-player/releases/latest/download/LocalMusic.exe)** —— 免安装单文件版，双击即用。第一次启动会先把整包解压到 `%TEMP%`，比源码版慢几秒。
+**[下载 LocalMusic-win-x64.zip](https://github.com/movixmbi/local-player/releases/latest/download/LocalMusic-win-x64.zip)** —— 免安装目录版：解压后双击里面的 `LocalMusic.exe`。不用每次启动都解压到 `%TEMP%`，启动更快。
 
+- 下载的是 zip，先解压到任意一个文件夹，再双击里面的 `LocalMusic.exe`。
 - 播放器不带音频。打开后点左上角「本地音乐」选一个文件夹。
 - 歌单和响度缓存在 `%APPDATA%\LocalMusic`，换台电脑打开是空的。
 - 响度归一化第一次要分析整库（10–20 分钟），底栏 `N` 上能看到进度。
@@ -299,11 +300,11 @@ npm exec -- electron-builder --win portable # 单文件
 产物：
 
 - **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。整个文件夹压缩发人，解压就能跑，不用安装。
-- **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。发给别人用这个。
+- **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。自己临时用可以，发布不用。
 
 打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
 
-单文件版**只便携程序，不便携数据**：歌单和响度缓存仍然读写 `%APPDATA%\LocalMusic`，换台电脑打开是空的（响度会重新分析）。
+两种版本都**只便携程序，不便携数据**：歌单和响度缓存仍然读写 `%APPDATA%\LocalMusic`，换台电脑打开是空的（响度会重新分析）。
 
 首次打包时 electron-builder 会自己下载 winCodeSign 之类的工具到缓存，网络不好时按上面那样设 `ELECTRON_BUILDER_BINARIES_MIRROR`。`package.json` 里 `build.electronDist` 指向 `node_modules/electron/dist`，`app-builder-bin` 在 devDependencies 里，`npm install` 之后就有。
 
