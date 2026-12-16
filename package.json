@@ -42,6 +42,12 @@
         "to": "ffmpeg.exe"
       }
     ],
+    "extraFiles": [
+      {
+        "from": "LICENSE",
+        "to": "LICENSE"
+      }
+    ],
     "win": {
       "icon": "icon.ico",
       "target": [

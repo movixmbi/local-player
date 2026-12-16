@@ -352,3 +352,11 @@ icon.ico
 历史备份已在 git 里；磁盘上的 `index.html.bak-*` 和 `settings.bak-*.json` 已清掉。
 
 **如果把源码交给别人或放上 GitHub**，只需要 `main.js`、`preload.js`、`index.html`、`package.json`、`package-lock.json`、`README.md`、`icon.ico`、`assets/`；要带响度归一化再把 `vendor/ffmpeg.exe` 也带上（它不进 git，79 MB）。`release/`、`app/`、`node_modules/` 不进仓库。
+
+---
+
+## 开源协议
+
+本项目使用 [MIT License](LICENSE)。Copyright (c) 2026 Mozhixianbi。
+
+你可以自由使用、复制、修改、分发和商用，但需要保留版权声明和许可声明。
