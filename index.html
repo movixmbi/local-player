@@ -547,6 +547,90 @@
       gap: 8px;
     }
 
+    /* 定时停止：工具栏最左的钟表按钮 + 下拉面板。菜单挂在按钮的包裹层上，
+       和 mode-menu 一样不受 .tools-left 的 translateY 影响。 */
+    .timer-wrap { position: relative; }
+    .timer-btn svg { display: block; width: 17px; height: 17px; }
+    .timer-btn.on {
+      color: var(--accent);
+      border-color: var(--accent-35);
+      background: var(--accent-dim);
+    }
+
+    .timer-menu {
+      position: absolute;
+      top: calc(100% + 10px);
+      left: 0;
+      width: 322px;
+      padding: 6px;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, .16);
+      display: none;
+      z-index: 80;
+    }
+    .timer-menu.show { display: block; animation: pop 150ms ease both; }
+
+    .timer-opt {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 36px;
+      padding: 5px 6px 5px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    /* 生效中的那一行：暖黄底 + 左侧墨绿竖线，和列表的「正在播放」一套语言 */
+    .timer-opt.active {
+      color: var(--text);
+      background: var(--highlight);
+      box-shadow: inset 2px 0 0 var(--accent);
+    }
+    .timer-input {
+      flex: none;
+      width: 46px;
+      height: 26px;
+      padding: 0 4px;
+      text-align: center;
+      font: inherit;
+      font-size: 12px;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(94, 63, 20, .05);
+      outline: none;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .timer-input:focus { border-color: var(--accent-45); background: var(--panel-solid); }
+    .timer-input:read-only { background: transparent; }
+    .timer-input.invalid { border-color: #c0392b; background: rgba(192, 57, 43, .07); }
+    .timer-opt.active .timer-input { color: var(--accent); }
+
+    .timer-remain {
+      display: none;
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--dim);
+      font-variant-numeric: tabular-nums;
+    }
+    .timer-opt.active .timer-remain { display: inline; }
+
+    .timer-ok {
+      flex: none;
+      padding: 4px 6px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--accent);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease, transform 280ms cubic-bezier(.34, 1.56, .64, 1);
+    }
+    .timer-ok:hover { background: var(--accent-dim); }
+
     .tools-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 
     .select {
@@ -921,7 +1005,8 @@
 
     .head {
       display: grid;
-      grid-template-columns: 52px 46px 1fr 170px 156px;
+      /* 歌手列比原来拓宽 1 个字符（16px）：起点左移 16px，右边界 / 时长列不动 */
+      grid-template-columns: 52px 46px 1fr 186px 156px;
       gap: 12px;
       padding: 10px 14px;
       font-size: 11px;
@@ -945,7 +1030,7 @@
     /* 卡片推开时：时长列收起，空间让给标题和歌手，避免三列挤成一团 */
     main.picker-open .head,
     main.picker-open .row {
-      grid-template-columns: 44px 36px 1fr 118px 0px;
+      grid-template-columns: 44px 36px 1fr 134px 0px;
       gap: 10px;
     }
 
@@ -1053,7 +1138,7 @@
 
     .row {
       display: grid;
-      grid-template-columns: 52px 46px 1fr 170px 156px;
+      grid-template-columns: 52px 46px 1fr 186px 156px;
       gap: 12px;
       align-items: center;
       padding: 7px 14px;
@@ -1141,7 +1226,7 @@
        歌手列同时收窄、时长列加宽，腾出来的空间给放大的按钮 */
     .row.acts-open {
       padding-right: 46px;
-      grid-template-columns: 52px 46px 1fr 138px 188px;
+      grid-template-columns: 52px 46px 1fr 154px 188px;
     }
 
     .row:hover { background: var(--hover); }
@@ -1406,7 +1491,7 @@
       position: absolute;
       bottom: calc(100% + 10px);
       right: 0;
-      width: 320px;
+      width: 350px;
       max-height: 420px;
       background: var(--panel-solid);
       border: 1px solid var(--line);
@@ -1428,16 +1513,16 @@
     /* 第一段线段挂在 .queue-wrap 上，不能挂在 .queue-menu 上 ——
        后者有 overflow: hidden（展开时要用它裁 max-height），
        而这条线落在面板外面 7px，会被面板自己裁掉，永远看不见。
-       锚点固定在 right，宽度从 3px 长到 292px，所以是向左拉出来。 */
+       锚点固定在 right，宽度从 3px 长到 322px，所以是向左拉出来。 */
     .queue-wrap::after {
       content: "";
       position: absolute;
       right: 14px;
       bottom: calc(100% + 3px);
-      /* 基础宽度就是满线宽，不是 0：打开动画结束时线停在 292px/opacity 0，
-         收起动画再从 292px 起 —— 如果基础值是 0，两个动画交接的那一帧
-         会先闪回 0 再跳回 292，看起来就是「线闪一下、变短再变长」。 */
-      width: 292px;
+      /* 基础宽度就是满线宽，不是 0：打开动画结束时线停在 322px/opacity 0，
+         收起动画再从 322px 起 —— 如果基础值是 0，两个动画交接的那一帧
+         会先闪回 0 再跳回 322，看起来就是「线闪一下、变短再变长」。 */
+      width: 322px;
       height: 3px;
       border-radius: 2px;
       background: var(--accent);
@@ -1461,9 +1546,9 @@
     @keyframes queueSpark {
       0%   { width: 3px; opacity: 0; }
       8%   { width: 3px; opacity: 1; }
-      35%  { width: 292px; opacity: 1; }
-      70%  { width: 292px; opacity: 0; }
-      100% { width: 292px; opacity: 0; }
+      35%  { width: 322px; opacity: 1; }
+      70%  { width: 322px; opacity: 0; }
+      100% { width: 322px; opacity: 0; }
     }
 
     @keyframes queueOpen {
@@ -1575,12 +1660,15 @@
     .queue-acts button {
       flex: 1;
       position: relative;
+      min-width: 0;
+      padding: 0 2px;
       border: none;
       border-radius: 0;
       background: transparent;
       color: var(--muted);
       font-size: 10px;
       letter-spacing: .02em;
+      white-space: nowrap;
       cursor: pointer;
       transition: background 140ms ease, color 140ms ease;
     }
@@ -2045,6 +2133,32 @@
           <span class="cnt" id="songCount">0 首</span>
         </div>
         <div class="tools-left">
+          <div class="timer-wrap" id="timerWrap">
+            <button class="icon-btn timer-btn" id="timerBtn" title="定时停止" aria-label="定时停止">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.6" />
+                <line id="timerHourHand" x1="12" y1="12" x2="12" y2="8.4" transform="rotate(120 12 12)" />
+                <line id="timerMinuteHand" x1="12" y1="12" x2="12" y2="4.4" transform="rotate(0 12 12)" />
+                <circle cx="12" cy="12" r="1.05" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+            <div class="timer-menu" id="timerMenu" aria-label="定时停止">
+              <div class="timer-opt" data-timer="minutes">
+                <span>播放</span>
+                <input class="timer-input" id="timerMinutesInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="播放多少分钟后停止" />
+                <span>分钟后停止</span>
+                <span class="timer-remain" id="timerMinutesRemain"></span>
+                <button class="timer-ok" id="timerMinutesOk" type="button">确认</button>
+              </div>
+              <div class="timer-opt" data-timer="songs">
+                <span>播放</span>
+                <input class="timer-input" id="timerSongsInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="播放多少首歌后停止" />
+                <span>首歌后停止</span>
+                <span class="timer-remain" id="timerSongsRemain"></span>
+                <button class="timer-ok" id="timerSongsOk" type="button">确认</button>
+              </div>
+            </div>
+          </div>
           <button class="icon-btn" id="locateBtn" title="定位到正在播放">◎</button>
           <button class="icon-btn" id="topBtn" title="回到顶部">↑</button>
           <button class="icon-btn" id="nextUngBtn" title="定位到下一个未分组歌曲">◇</button>
@@ -2147,6 +2261,7 @@
     <div class="menu-item" data-act="skip">跳过</div>
     <div class="menu-item" data-act="next">下首播放</div>
     <div class="menu-item" data-act="loop">单曲循环</div>
+    <div class="menu-item" data-act="once">播完即止</div>
     <div class="menu-item" data-act="folder">定位到文件夹</div>
   </div>
 
@@ -2166,6 +2281,19 @@
     const nextBtn = document.getElementById('nextBtn')
     const modeBtn = document.getElementById('modeBtn')
     const modeMenu = document.getElementById('modeMenu')
+    const timerWrap = document.getElementById('timerWrap')
+    const timerBtn = document.getElementById('timerBtn')
+    const timerMenu = document.getElementById('timerMenu')
+    const timerMinutesInput = document.getElementById('timerMinutesInput')
+    const timerSongsInput = document.getElementById('timerSongsInput')
+    const timerMinutesOk = document.getElementById('timerMinutesOk')
+    const timerSongsOk = document.getElementById('timerSongsOk')
+    const timerMinutesRemain = document.getElementById('timerMinutesRemain')
+    const timerSongsRemain = document.getElementById('timerSongsRemain')
+    const timerMinutesRow = timerMenu.querySelector('[data-timer="minutes"]')
+    const timerSongsRow = timerMenu.querySelector('[data-timer="songs"]')
+    const timerHourHand = document.getElementById('timerHourHand')
+    const timerMinuteHand = document.getElementById('timerMinuteHand')
     const nowTitle = document.getElementById('nowTitle')
     const hpWrap = document.querySelector('.hp-wrap')
     const curEl = document.getElementById('cur')
@@ -2279,7 +2407,11 @@
     let menuTargetId = null
     let nextQueue = []
     let queueAnchor = null
-    let loopOnePath = null
+    /* 「播完即止」是一次性指令：播完当前这首就停。只记一个路径。
+       定时停止也只在内存里：{ kind:'minutes', totalMs, remainingMs } 或
+       { kind:'songs', target, done }。两者都不写 settings。 */
+    let stopAfterPath = null
+    let stopTimer = null
     let menuSongPath = null
     let addToPaths = []
     let dragSongPath = null
@@ -3162,14 +3294,15 @@
     }
 
     /* ---------- 播放 ----------
-       所有开播路径都从这里出去。第三个参数有四个开关：
-         loop: 右键「单曲循环」—— 立即切到这首并循环它，切下一首即失效
+       所有开播路径都从这里出去。第三个参数有三个开关：
          auto: 由 next/prev 内部推进 —— 不重置插队队列，也不重洗随机序列
          manual: 从队列里点歌时传 —— 不把主列表翻走；上一首/下一首按钮已经跟随
          autoplay: 是否立刻出声。暂停状态下点「跳过」时传 false，只切歌不吵人 */
-    function play (item, fromPlaylistId, { loop = false, auto = false, manual = false, autoplay = true } = {}) {
+    function play (item, fromPlaylistId, { auto = false, manual = false, autoplay = true } = {}) {
       if (!item) return
       if (unplayablePaths.has(item.path)) return
+      // 任何一次真正开播都会取消之前挂着的「播完即止」标记（包括上一首/下一首/点播别的歌）
+      clearStopAfter()
       // 用户自己挑歌（双击、播放键、菜单点播）会重置插队上下文；内部推进时保留
       if (!auto) { nextQueue = []; queueAnchor = null }
       if (fromPlaylistId) playingPlaylistId = fromPlaylistId
@@ -3184,7 +3317,6 @@
       if (!auto && orderMode === 'shuffle') {
         rebuildShuffleSeqKeepHistory(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
       }
-      loopOnePath = loop ? item.path : null
       const prev = currentPath
       currentPath = item.path
       // 播放行由 .playing 负责；清掉单击留下的 .selected / 5 秒淡隐。
@@ -3231,6 +3363,7 @@
       ensureQueuePlayingVisible()
       // 队列双击时 manual=true，不把主列表翻走；上一首/下一首按钮现在也跟随
       if (!manual) ensurePlayingVisible()
+      refreshSongMenuState()
     }
 
     /* 正在播放的歌跑到视野外时，整页翻一下让它落到可见区第一行；
@@ -3299,6 +3432,8 @@
     }
 
     function next (manual = false, autoplay = true) {
+      // 用户按下一首也是「接管接下来播放」的指令：先把上次挂的「播完停」撤掉
+      clearStopAfter()
       while (nextQueue.length) {
         const path = nextQueue.shift()
         const item = libraryItems.find(it => it.path === path)
@@ -3359,6 +3494,7 @@
     }
 
     function prev (manual = false, autoplay = true) {
+      clearStopAfter()
       const pl = getPlaylist(playingPlaylistId)
       const songs = songsOf(pl)
       if (!songs.length) return
@@ -3822,6 +3958,37 @@
       songMoreMenu.classList.remove('show')
       addToMenu.classList.remove('show')
       modeMenu.classList.remove('show')
+      timerMenu.classList.remove('show')
+    }
+
+    /* 菜单文案：单曲循环现在就是底部的持久模式：
+       只有「当前正在播的这首」且 playMode === 'single' 时才是取消。
+       「播完即止」则挂在一个具体路径的 stopAfterPath 上。 */
+    function songLoopLabel (path) {
+      return (playMode === 'single' && path === currentPath) ? '取消单曲循环' : '单曲循环'
+    }
+
+    function songOnceLabel (path) {
+      return stopAfterPath === path ? '取消播完即止' : '播完即止'
+    }
+
+    function songNextLabel (path) {
+      return nextQueue.includes(path) ? '取消下首播放' : '下首播放'
+    }
+
+    function refreshSongMenuState () {
+      const loopItem = songMoreMenu.querySelector('[data-act="loop"]')
+      const onceItem = songMoreMenu.querySelector('[data-act="once"]')
+      const nextItem = songMoreMenu.querySelector('[data-act="next"]')
+      if (loopItem) loopItem.textContent = songLoopLabel(menuSongPath)
+      if (onceItem) onceItem.textContent = songOnceLabel(menuSongPath)
+      if (nextItem) nextItem.textContent = songNextLabel(menuSongPath)
+    }
+
+    /* 取消「播完即止」只撤掉"播完就停"这句话本身，不碰进度、不碰播放模式。 */
+    function clearStopAfter () {
+      stopAfterPath = null
+      refreshSongMenuState()
     }
 
     /* ---------- 歌曲操作 ---------- */
@@ -3859,6 +4026,7 @@
       menuSongPath = path
       // 灰歌那条路径会把其他项藏起来，这里恢复
       songMoreMenu.querySelectorAll('.menu-item').forEach(el => { el.style.display = '' })
+      refreshSongMenuState()
       const rect = btn.getBoundingClientRect()
       placeMenu(songMoreMenu, rect.right - 150, rect.bottom + 6)
     }
@@ -3892,9 +4060,24 @@
 
     function enqueueNext (path) {
       if (!path) return
+      // 「下首播放」也是一个接管接下来播放的指令：取消此前挂的「播完即止」
+      clearStopAfter()
       // 第一次插队时记下「当时在播的那首」，队列走完从这里接着往下
       if (!nextQueue.length && currentPath) queueAnchor = currentPath
       if (!nextQueue.includes(path)) nextQueue.push(path)
+      refreshSongMenuState()
+    }
+
+    /* 「取消下首播放」：只把这一个路径从插队队列里摘掉，其他插队歌的相对次序不动。
+       摘空了就把 queueAnchor 也清掉，否则下一首会继续拿它当「接回点」。 */
+    function dequeueNext (path) {
+      const at = nextQueue.indexOf(path)
+      if (at < 0) return false
+      nextQueue.splice(at, 1)
+      if (!nextQueue.length) queueAnchor = null
+      refreshSongMenuState()
+      reorderQueueAnimated()
+      return true
     }
 
     /* ---------- 「添加歌曲」卡片 ---------- */
@@ -5155,7 +5338,7 @@
     /* ---------- 队列里的「0.5 行」操作条 ---------- */
     let queueActsPath = null
     let queueActsTimer = null
-    const QUEUE_ACTS_KEEP_MS = 5000
+    const QUEUE_ACTS_KEEP_MS = 6200
 
     function closeQueueActs () {
       clearTimeout(queueActsTimer)
@@ -5175,8 +5358,9 @@
       const acts = document.createElement('div')
       acts.className = 'queue-acts'
       acts.innerHTML = `
-        <button data-act="next">下首播放</button>
-        <button data-act="loop">单曲循环</button>
+        <button data-act="next">${songNextLabel(path)}</button>
+        <button data-act="loop">${songLoopLabel(path)}</button>
+        <button data-act="once">${songOnceLabel(path)}</button>
         <button data-act="skip">跳过</button>`
       item.after(acts)
       // 隔两帧再加 open，否则 0 → 30px 的高度过渡不会发生
@@ -5273,13 +5457,16 @@
       const path = queueActsPath
       closeQueueActs()
       if (act === 'next') {
+        clearStopAfter()
+        if (nextQueue.includes(path)) dequeueNext(path)
         // 队列开着时走带补位动画的版本；没开就直接入队
-        if (queueMenu.classList.contains('show')) animateQueueEnqueue(path)
+        else if (queueMenu.classList.contains('show')) animateQueueEnqueue(path)
         else enqueueNext(path)
       }
       else if (act === 'loop') {
-        const it = libraryItems.find(x => x.path === path)
-        if (it) play(it, playingPlaylistId, { loop: true })
+        chooseSingleLoop(path, playingPlaylistId)
+      } else if (act === 'once') {
+        toggleSinglePlay(path, playingPlaylistId)
       } else if (act === 'skip') {
         animateQueueSkip(path)
       }
@@ -5289,6 +5476,7 @@
        如果跳过的是正在播的那首，直接切下一首 —— 否则会等到它播完才生效。 */
     function toggleSkip (path) {
       if (!path) return
+      clearStopAfter()
       const wasPaused = audio.paused
       let cutCurrent = false
       if (skippedPaths.has(path)) {
@@ -5313,6 +5501,7 @@
     /* 队列里点「跳过」：操作条先收起（调用处已经触发了 closeQueueActs），
        等它收完再把这首翻走，其余行滑上来补位 —— 和卡片里「加入本歌单」同一个节奏。 */
     async function animateQueueSkip (path) {
+      clearStopAfter()
       const rows = [...queueList.querySelectorAll('.queue-item')]
       const row = rows.find(el => el.dataset.path === path)
       if (!row) { toggleSkip(path); return }
@@ -5579,18 +5768,20 @@
 
     modeBtn.onclick = e => {
       e.stopPropagation()
+      timerMenu.classList.remove('show')
       modeMenu.classList.toggle('show')
     }
 
-    modeMenu.addEventListener('click', async e => {
-      const item = e.target.closest('.menu-item')
-      if (!item) return
-      const nextMode = item.dataset.mode
-      // 点当前模式：什么都不做。列表→列表本来就不该动队列，
-      // 随机→随机也不该白洗一轮 —— 同一套逻辑。
-      if (nextMode === playMode) { modeMenu.classList.remove('show'); return }
-
+    /* 播放模式只走这一个入口：底部菜单和歌曲/队列右键的「单曲循环」都调它。
+       切到单曲只改 playMode，orderMode 保持进入前那套；离开单曲去列表时才回列表顺序。
+       按约定，切换播放模式也会撤掉尚未生效的「播完即止」。 */
+    async function switchPlayMode (nextMode) {
+      if (!MODES.includes(nextMode) || nextMode === playMode) return false
+      clearStopAfter()
       const prevMode = playMode
+      // 「播完即止」/ 定时把歌停在歌尾后再切到单曲循环：直接重新播起来。
+      // 普通播放中 / 暂停在歌曲中间时不走这里，仍只改模式、不重设进度。
+      const restartAfterEnd = nextMode === 'single' && !!currentPath && !!audio.src && audio.ended
       const queueOpen = queueMenu.classList.contains('show')
       // 判据是整段显示顺序：切之前一份，切之后一份，整段比较。
       // 进单曲时把这一份存下来，离开时拿它比；单曲期间用户自己
@@ -5642,10 +5833,61 @@
       } else {
         singleEntryOrder = null
       }
-
-      modeMenu.classList.remove('show')
+      refreshSongMenuState()
+      if (restartAfterEnd) replayCurrent()
       await window.player.setSettings({ playMode, orderMode })
+      return true
+    }
+
+    modeMenu.addEventListener('click', async e => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
+      modeMenu.classList.remove('show')
+      await switchPlayMode(item.dataset.mode)
     })
+
+    /* 歌曲菜单（主列表的 ⋯ 菜单 / 队列右键操作条）上的「单曲循环 / 取消单曲循环」。
+       单曲循环不再是一次性标记，而是直接切换到底部那个持久模式。
+       - 当前已经是单曲循环模式、点的又是正在播的这首 → 取消，退到列表循环；
+       - 点的就是正在播的这首（但还不是单曲模式）→ 只改模式，不重设 audio.src、不重置进度；
+       - 点的是别的歌 → 正常切到那首，再切成单曲循环。 */
+    async function chooseSingleLoop (path, fromPlaylistId) {
+      if (!path) return
+      if (playMode === 'single' && path === currentPath) {
+        await switchPlayMode('list')
+        return
+      }
+      clearStopAfter()
+      if (path === currentPath && audio.src) {
+        await switchPlayMode('single')
+        return
+      }
+      const it = libraryItems.find(x => x.path === path)
+      if (!it) return
+      play(it, fromPlaylistId)
+      await switchPlayMode('single')
+    }
+
+    /* 「播完即止」是只针对一首歌的一次性指令：不改变底部 playMode/orderMode、不持久化。
+       点的是当前正在播的那首时绝不能调用 play()——那会重设 audio.src、进度归零。 */
+    function toggleSinglePlay (path, fromPlaylistId) {
+      if (!path) return
+      if (stopAfterPath === path) {
+        clearStopAfter()
+        return
+      }
+      clearStopAfter()
+      if (path === currentPath && audio.src) {
+        stopAfterPath = path
+        refreshSongMenuState()
+        return
+      }
+      const it = libraryItems.find(x => x.path === path)
+      if (!it) return
+      play(it, fromPlaylistId)
+      stopAfterPath = it.path
+      refreshSongMenuState()
+    }
 
     function updateModeButton () {
       const meta = MODE_META[playMode]
@@ -5668,6 +5910,148 @@
       })
     }
     buildModeMenu()
+
+    /* ---------- 定时停止 ----------
+       只在内存里，同一时刻只有一个方案生效。分钟按「真正在播放的时间」累计
+       （暂停 / 停在歌尾就冻结）；首歌只在自然 onended 时计数。
+       两者触发时都停在原地（分钟是 audio.pause()，首歌是播完自然停），
+       清掉定时器与一次性「播完即止」标记；playMode 不变。 */
+    const TIMER_MAX = 9999
+    let timerLastTick = performance.now()
+
+    function fmtTimerRemain (ms) {
+      const total = Math.max(0, Math.ceil(ms / 1000))
+      const m = Math.floor(total / 60)
+      const s = total % 60
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    }
+
+    function timerRemainText () {
+      if (!stopTimer) return ''
+      if (stopTimer.kind === 'minutes') return '还剩 ' + fmtTimerRemain(stopTimer.remainingMs)
+      return `还剩 ${Math.max(0, stopTimer.target - stopTimer.done)} 首`
+    }
+
+    /* 钟表指针：没定时时是静止的 4:00。有时从 4:00 开始，按已完成比例走
+       （分针转一整圈、时针走 30°）；分钟定时连续走（暂停不走），
+       按首定时每完一首跳一格。起点与静止钟面一致，不会一设定时就跳一下。 */
+    function setTimerHands () {
+      if (!stopTimer) {
+        timerHourHand.setAttribute('transform', 'rotate(120 12 12)')
+        timerMinuteHand.setAttribute('transform', 'rotate(0 12 12)')
+        return
+      }
+      let progress
+      if (stopTimer.kind === 'minutes') progress = 1 - stopTimer.remainingMs / stopTimer.totalMs
+      else progress = stopTimer.done / stopTimer.target
+      progress = Math.max(0, Math.min(1, progress))
+      timerHourHand.setAttribute('transform', `rotate(${120 + progress * 30} 12 12)`)
+      timerMinuteHand.setAttribute('transform', `rotate(${progress * 360} 12 12)`)
+    }
+
+    function updateTimerUI () {
+      const t = stopTimer
+      const activeMinutes = !!t && t.kind === 'minutes'
+      const activeSongs = !!t && t.kind === 'songs'
+      const remain = timerRemainText()
+
+      timerBtn.classList.toggle('on', !!t)
+      timerBtn.title = t ? remain : '定时停止'
+      timerBtn.setAttribute('aria-label', t ? `定时停止，${remain}` : '定时停止')
+
+      timerMinutesRow.classList.toggle('active', activeMinutes)
+      timerSongsRow.classList.toggle('active', activeSongs)
+      timerMinutesOk.textContent = activeMinutes ? '取消' : '确认'
+      timerSongsOk.textContent = activeSongs ? '取消' : '确认'
+      timerMinutesInput.readOnly = activeMinutes
+      timerSongsInput.readOnly = activeSongs
+      timerMinutesRemain.textContent = activeMinutes ? remain : ''
+      timerSongsRemain.textContent = activeSongs ? remain : ''
+      setTimerHands()
+    }
+
+    function fireStopTimer () {
+      stopTimer = null
+      clearStopAfter()
+      wantsPlayback = false
+      if (!audio.paused) audio.pause()
+      updateTimerUI()
+    }
+
+    /* 取消一个已生效的定时：只清状态，不动正在播的歌。 */
+    function cancelStopTimer () {
+      stopTimer = null
+      updateTimerUI()
+    }
+
+    function confirmStopTimer (kind) {
+      const input = kind === 'minutes' ? timerMinutesInput : timerSongsInput
+      const raw = input.value.trim()
+      const n = Number(raw)
+      if (!/^\d+$/.test(raw) || n < 1 || n > TIMER_MAX) {
+        input.classList.add('invalid')
+        input.focus()
+        input.select()
+        return
+      }
+      input.classList.remove('invalid')
+      input.value = String(n)
+      if (kind === 'minutes') {
+        stopTimer = { kind: 'minutes', totalMs: n * 60000, remainingMs: n * 60000 }
+      } else {
+        stopTimer = { kind: 'songs', target: n, done: 0 }
+      }
+      timerLastTick = performance.now()
+      timerMenu.classList.remove('show')
+      updateTimerUI()
+    }
+
+    function clickStopTimerAction (kind) {
+      if (stopTimer && stopTimer.kind === kind) {
+        cancelStopTimer()
+        const input = kind === 'minutes' ? timerMinutesInput : timerSongsInput
+        input.value = ''
+        input.classList.remove('invalid')
+        return
+      }
+      confirmStopTimer(kind)
+    }
+
+    /* 每 250ms 看一次。用真实流逝的时间扣减，不按定时器被调度的次数累加，
+       窗口在后台或系统卡了一下都不会把定时拉长。暂停 / 歌尾冻结。 */
+    function tickStopTimer () {
+      const now = performance.now()
+      const dt = now - timerLastTick
+      timerLastTick = now
+      if (!stopTimer || stopTimer.kind !== 'minutes') return
+      if (audio.paused || audio.ended) return
+      stopTimer.remainingMs -= dt
+      if (stopTimer.remainingMs <= 0) fireStopTimer()
+      else updateTimerUI()
+    }
+    setInterval(tickStopTimer, 250)
+    updateTimerUI()
+
+    for (const [input, kind] of [[timerMinutesInput, 'minutes'], [timerSongsInput, 'songs']]) {
+      input.addEventListener('input', () => input.classList.remove('invalid'))
+      input.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return
+        e.preventDefault()
+        clickStopTimerAction(kind)
+      })
+    }
+    timerMinutesOk.onclick = () => clickStopTimerAction('minutes')
+    timerSongsOk.onclick = () => clickStopTimerAction('songs')
+    timerBtn.onclick = () => {
+      timerMenu.classList.toggle('show')
+      if (timerMenu.classList.contains('show')) updateTimerUI()
+    }
+    /* 用捕获阶段：别的按钮若 stopPropagation，也不会漏掉「点外面收定时菜单」。 */
+    document.addEventListener('click', e => {
+      if (!timerMenu.classList.contains('show')) return
+      if (e.target.closest('.timer-wrap')) return
+      timerMenu.classList.remove('show')
+    }, true)
 
     document.body.classList.add('audio-paused')
     audio.onplay = () => {
@@ -5698,10 +6082,22 @@
       // 播放按钮 / 耳机 / body.audio-paused 的清理交给 onpause：
       // 播完会先触发 pause，ended 里再重复一次只会让下一首的波浪
       // 在同一帧多背一次全局样式变化，翻出的第一帧容易丢。
-      if (loopOnePath && currentPath === loopOnePath) {
-        replayCurrent()
+      // 1) 「N 首歌后停止」只在自然播完时计数，到数优先于重播 / 切歌
+      if (stopTimer && stopTimer.kind === 'songs') {
+        stopTimer.done += 1
+        if (stopTimer.done >= stopTimer.target) {
+          fireStopTimer()
+          return
+        }
+        updateTimerUI()
+      }
+      // 2) 一次性「播完即止」：这首播完就停，清掉标记，不走循环 / next
+      if (stopAfterPath && stopAfterPath === currentPath) {
+        clearStopAfter()
+        wantsPlayback = false
         return
       }
+      // 3) 持久的单曲循环模式（现在也包含从歌曲菜单 / 队列操作条进入的）
       if (playMode === 'single') {
         replayCurrent()
       } else {
@@ -5718,6 +6114,7 @@
       totalEl.textContent = fmtDuration(audio.duration)
     }
     audio.ontimeupdate = () => {
+      tickStopTimer()
       curEl.textContent = fmtDuration(audio.currentTime)
       if (audio.duration) {
         const p = (audio.currentTime / audio.duration) * 100
@@ -5980,17 +6377,19 @@
       songMoreMenu.classList.remove('show')
       if (act === 'skip') toggleSkip(path)
       else if (act === 'next') {
-        enqueueNext(path)
-        // 插队只改队列、不动主列表（设计如此），但「只改队列」的结果得当场看得见：
-        // 队列面板开着就让它立刻挪到当前播放项后面，否则要等下一次重绘才反映出来。
-        // animateQueueEnqueue 内部自己也会 enqueueNext，第二次是幂等的。
-        if (queueMenu.classList.contains('show')) animateQueueEnqueue(path)
+        clearStopAfter()
+        if (nextQueue.includes(path)) dequeueNext(path)
+        else {
+          enqueueNext(path)
+          // 插队只改队列、不动主列表（设计如此），但「只改队列」的结果得当场看得见：
+          // 队列面板开着就让它立刻挪到当前播放项后面，否则要等下一次重绘才反映出来。
+          // animateQueueEnqueue 内部自己也会 enqueueNext，第二次是幂等的。
+          if (queueMenu.classList.contains('show')) animateQueueEnqueue(path)
+        }
       }
       else if (act === 'folder') window.player.showItemInFolder(path)
-      else if (act === 'loop') {
-        const it = libraryItems.find(x => x.path === path)
-        if (it) play(it, currentPlaylistId, { loop: true })
-      }
+      else if (act === 'loop') await chooseSingleLoop(path, currentPlaylistId)
+      else if (act === 'once') toggleSinglePlay(path, currentPlaylistId)
     })
 
     addToMenu.addEventListener('click', async e => {
@@ -6238,7 +6637,7 @@
         return true
       }
       if (sortMenu.classList.contains('show')) { sortMenu.classList.remove('show'); return true }
-      if ([plMoreMenu, songMoreMenu, addToMenu, modeMenu].some(m => m.classList.contains('show'))) {
+      if ([plMoreMenu, songMoreMenu, addToMenu, modeMenu, timerMenu].some(m => m.classList.contains('show'))) {
         hideAllMenus()
         return true
       }
