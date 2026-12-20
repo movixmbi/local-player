@@ -495,6 +495,53 @@ function transcodeFile (file) {
   return job
 }
 
+/* 缓存统计只认 transcode-cache 里由我们写出的 .flac 成品；.tmp 中间文件不算。 */
+async function transcodeCacheInfo () {
+  const files = []
+  let bytes = 0
+  try {
+    const names = await fs.readdir(transcodeDirPath())
+    for (const name of names) {
+      if (name.startsWith('.tmp-') || !name.toLowerCase().endsWith('.flac')) continue
+      try {
+        const st = await fs.stat(path.join(transcodeDirPath(), name))
+        if (!st.isFile()) continue
+        files.push({ name, size: st.size })
+        bytes += st.size
+      } catch {}
+    }
+  } catch {}
+  files.sort((a, b) => a.name.localeCompare(b.name))
+  return { count: files.length, bytes, files }
+}
+
+/* 清理全部转码缓存。keepName 是当前正在播放的缓存文件：主动跳过它，不为了清缓存打断
+   播放。其余文件如果被系统占用 / 删不掉（unlink 抛错），也同样跳过。 */
+async function clearTranscodeCache (keepName) {
+  let removed = 0
+  let freedBytes = 0
+  let skipped = 0
+  let names = []
+  try { names = await fs.readdir(transcodeDirPath()) } catch {}
+  for (const name of names) {
+    if (name.startsWith('.tmp-') || !name.toLowerCase().endsWith('.flac')) continue
+    const full = path.join(transcodeDirPath(), name)
+    let st
+    try { st = await fs.stat(full) } catch { continue }
+    if (!st.isFile()) continue
+    if (typeof keepName === 'string' && name === keepName) { skipped++; continue }
+    try {
+      await fs.unlink(full)
+      removed++
+      freedBytes += st.size
+    } catch {
+      skipped++
+    }
+  }
+  const info = await transcodeCacheInfo()
+  return { ok: true, removed, freedBytes, skipped, ...info }
+}
+
 /* 上次异常退出留下的半截临时文件，下次启动时顺手清掉。 */
 async function cleanupTranscodeTemps () {
   try {
@@ -599,6 +646,12 @@ ipcMain.handle('transcode:file', async (_event, file) => {
   if (typeof file !== 'string' || !file) return { ok: false, error: '无效的文件路径' }
   if (!AUDIO_EXTS.has(path.extname(file).toLowerCase())) return { ok: false, error: '不是支持的音频扩展名' }
   return transcodeFile(file)
+})
+
+ipcMain.handle('transcode:cache-info', () => transcodeCacheInfo())
+
+ipcMain.handle('transcode:clear-cache', async (_event, keepName) => {
+  return clearTranscodeCache(typeof keepName === 'string' ? keepName : '')
 })
 
 ipcMain.handle('settings:get', () => readSettings())

@@ -33,8 +33,14 @@ if ($Help) {
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ffmpegCandidates = @(
     (Join-Path $scriptDir 'resources\ffmpeg.exe'),
+    (Join-Path $scriptDir '..\resources\ffmpeg.exe'),
     (Join-Path $scriptDir 'vendor\ffmpeg.exe'),
-    (Join-Path $scriptDir '..\vendor\ffmpeg.exe')
+    (Join-Path $scriptDir '..\vendor\ffmpeg.exe'),
+    (Join-Path $scriptDir '..\LocalMusic\resources\ffmpeg.exe'),
+    (Join-Path $scriptDir '..\..\LocalMusic\resources\ffmpeg.exe'),
+    (Join-Path $scriptDir '..\..\local-player\resources\ffmpeg.exe'),
+    (Join-Path $scriptDir '..\..\..\vendor\ffmpeg.exe'),
+    (Join-Path $scriptDir '..\..\vendor\ffmpeg.exe')
 )
 $ffmpeg = $null
 foreach ($candidate in $ffmpegCandidates) {
@@ -44,7 +50,18 @@ foreach ($candidate in $ffmpegCandidates) {
     }
 }
 if (-not $ffmpeg) {
-    Write-Host '找不到 ffmpeg.exe。请确认本脚本在 LocalMusic 目录里，并且 resources\ffmpeg.exe 没有丢。' -ForegroundColor Red
+    # 解压包里「批量转码」与 LocalMusic 目录同级。如果用户改了播放器目录名，
+    # 就在发布根目录的兄弟文件夹里再找一遍 resources\ffmpeg.exe。
+    $releaseRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
+    try {
+        foreach ($dir in @(Get-ChildItem -LiteralPath $releaseRoot -Directory -ErrorAction SilentlyContinue)) {
+            $probe = Join-Path $dir.FullName 'resources\ffmpeg.exe'
+            if (Test-Path -LiteralPath $probe -PathType Leaf) { $ffmpeg = $probe; break }
+        }
+    } catch {}
+}
+if (-not $ffmpeg) {
+    Write-Host '找不到 ffmpeg.exe。请确认「批量转码」文件夹和 LocalMusic 文件夹在同一级，并且 LocalMusic\resources\ffmpeg.exe 没有丢。' -ForegroundColor Red
     exit 1
 }
 

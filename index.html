@@ -89,17 +89,27 @@
     .brand.disabled { opacity: .45; pointer-events: none; }
     .brand span { color: var(--accent); }
 
-    .path {
-      flex: 1;
-      font-size: 12px;
+    /* 转码缓存入口：取代原来显示文件夹路径的位置；只有真的有缓存时才出现 */
+    .cache-btn {
+      flex: none;
+      -webkit-app-region: no-drag;
+      padding: 4px 7px;
+      margin: -4px -7px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
       color: var(--dim);
-      overflow: hidden;
-      text-overflow: ellipsis;
+      font: inherit;
+      font-size: 12px;
       white-space: nowrap;
-      min-width: 60px;
+      cursor: pointer;
+      transition: color 140ms ease, background 140ms ease;
     }
+    .cache-btn:hover { color: var(--text); background: var(--hover); }
+    .cache-btn:active { background: rgba(94, 63, 20, .08); }
+    .cache-btn:focus-visible { outline: 2px solid var(--accent-45); outline-offset: 1px; }
 
-    .search-wrap { position: relative; -webkit-app-region: no-drag; }
+    .search-wrap { position: relative; margin-left: auto; -webkit-app-region: no-drag; }
 
     .search {
       width: 440px;
@@ -1442,6 +1452,46 @@
 
     .now-playing b { color: var(--text); font-weight: 500; }
 
+    /* 按需转码时歌名前的状态图标：转圈 → 弹一下变对号 → 慢慢淡出。
+       width / margin 也一起过渡，图标出现和消失时歌名不会硬跳。 */
+    .transcode-mark {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      width: 0;
+      height: 14px;
+      margin-right: 0;
+      vertical-align: -2px;
+      color: var(--accent);
+      transition: width 220ms ease, margin-right 220ms ease;
+    }
+    .transcode-mark.loading,
+    .transcode-mark.done,
+    .transcode-mark.leaving { width: 14px; margin-right: 5px; }
+    .transcode-mark svg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
+    .tm-spin { opacity: 0; transition: opacity 180ms ease; }
+    .transcode-mark.loading .tm-spin { opacity: 1; animation: transcodeSpin 760ms linear infinite; }
+    .transcode-mark.done .tm-spin { opacity: 0; }
+    .tm-check { opacity: 0; transform: scale(.45) rotate(-12deg); }
+    .transcode-mark.done .tm-check {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+      transition: opacity 260ms ease 50ms, transform 460ms cubic-bezier(.34, 1.56, .64, 1) 50ms;
+    }
+    .transcode-mark.leaving .tm-check {
+      opacity: 0;
+      transform: scale(.88);
+      transition: opacity 520ms ease, transform 520ms ease;
+    }
+
     .progress-row {
       display: flex;
       align-items: center;
@@ -2067,6 +2117,24 @@
 
     .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 18px 18px; }
     .modal-foot button { padding: 8px 18px; font-size: 13px; border-radius: 8px; }
+    #modalDetail { margin-right: auto; }
+
+    .modal.cache-modal { width: 480px; max-width: calc(100vw - 40px); }
+    .modal.cache-modal .modal-body { max-height: min(60vh, 520px); overflow-y: auto; }
+    .cache-detail {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+    .cache-detail[hidden] { display: none; }
+    .cache-detail p { margin: 0 0 8px; }
+    .cache-detail code { font-family: Consolas, "Courier New", monospace; font-size: 11px; word-break: break-all; }
+    .cache-detail-list { margin: 4px 0 8px; padding-left: 20px; max-height: 180px; overflow-y: auto; }
+    .cache-detail-list li { margin: 2px 0; color: var(--text); }
+    .cache-detail-muted { color: var(--dim); }
 
     .btn-plain { border-color: var(--line); background: transparent; color: var(--muted); }
     .btn-plain:hover { background: var(--hover); color: var(--text); }
@@ -2095,12 +2163,14 @@
       0%, 100% { transform: scaleY(.45); }
       50% { transform: scaleY(1); }
     }
+
+    @keyframes transcodeSpin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
   <header>
     <div class="brand" id="pick" title="选择文件夹">本地<span>音乐</span></div>
-    <div class="path" id="path">还没有选择文件夹</div>
+    <button class="cache-btn" id="cacheBtn" type="button" hidden title="转码缓存" aria-label="清理转码缓存">缓存</button>
     <div class="search-wrap">
       <input class="search" id="search" type="text" placeholder="搜索标题或歌手" autocomplete="off" />
       <button class="search-clear" id="searchClear" title="清除" aria-label="清除">×</button>
@@ -2201,7 +2271,7 @@
   </div>
 
   <footer>
-    <div class="now-playing"><div class="now-inner"><span>当前播放：<b id="nowTitle">—</b></span></div></div>
+    <div class="now-playing"><div class="now-inner"><span>当前播放：<span class="transcode-mark" id="transcodeMark" aria-hidden="true"><svg class="tm-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg><svg class="tm-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.6 4.6L19 6.8"/></svg></span><b id="nowTitle">—</b></span></div></div>
     <div class="progress-row">
       <div class="mode-wrap">
         <button id="modeBtn" class="skip" title="播放模式">🔁</button>
@@ -2246,6 +2316,7 @@
       </div>
       <div class="modal-body" id="modalBody"></div>
       <div class="modal-foot">
+        <button class="btn-plain" id="modalDetail" type="button" hidden>详情</button>
         <button class="btn-plain" id="modalCancel">取消</button>
         <button id="modalOk">确认</button>
       </div>
@@ -2276,7 +2347,7 @@
     const searchPanel = document.getElementById('searchPanel')
     const listEl = document.getElementById('list')
     const emptyEl = document.getElementById('empty')
-    const pathEl = document.getElementById('path')
+    const cacheBtn = document.getElementById('cacheBtn')
     const songCountEl = document.getElementById('songCount')
     const playBtn = document.getElementById('playBtn')
     const prevBtn = document.getElementById('prevBtn')
@@ -2297,6 +2368,7 @@
     const timerHourHand = document.getElementById('timerHourHand')
     const timerMinuteHand = document.getElementById('timerMinuteHand')
     const nowTitle = document.getElementById('nowTitle')
+    const transcodeMark = document.getElementById('transcodeMark')
     const hpWrap = document.querySelector('.hp-wrap')
     const curEl = document.getElementById('cur')
     const totalEl = document.getElementById('total')
@@ -2327,6 +2399,8 @@
     const modalClose = document.getElementById('modalClose')
     const modalCancel = document.getElementById('modalCancel')
     const modalOk = document.getElementById('modalOk')
+    const modalDetail = document.getElementById('modalDetail')
+    const modalEl = modalMask.querySelector('.modal')
 
     const audio = new Audio()
     audio.volume = 0.8
@@ -2448,6 +2522,45 @@
        试过一次还播不了才标为不可播放，避免死循环。 */
     const transcodeWaiting = new Set()
     const transcodeAttempts = new Map()
+
+    /* 转码缓存统计（来自主进程实际的 transcode-cache 目录）。入口只在 count > 0 时出现。 */
+    let transcodeCacheSnapshot = { count: 0, bytes: 0, files: [] }
+
+    function formatCacheBytes (bytes) {
+      if (!bytes) return '0 B'
+      if (bytes >= 1024 * 1024 * 1024) return (bytes / 1024 / 1024 / 1024).toFixed(2).replace(/\.?0+$/, '') + ' GB'
+      if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, '') + ' MB'
+      if (bytes >= 1024) return Math.round(bytes / 1024) + ' KB'
+      return bytes + ' B'
+    }
+
+    function cacheFileNameFromUrl (url) {
+      if (!url) return ''
+      try { return decodeURIComponent(String(url).split('/').pop() || '') } catch { return '' }
+    }
+
+    function updateCacheButton () {
+      const has = transcodeCacheSnapshot.count > 0
+      cacheBtn.hidden = !has
+      cacheBtn.title = has
+        ? `转码缓存：${transcodeCacheSnapshot.count} 首，共 ${formatCacheBytes(transcodeCacheSnapshot.bytes)}，点击清理`
+        : '转码缓存'
+    }
+
+    async function refreshTranscodeCacheInfo () {
+      try {
+        const info = await window.player.transcodeCacheInfo()
+        transcodeCacheSnapshot = {
+          count: info && Number(info.count) || 0,
+          bytes: info && Number(info.bytes) || 0,
+          files: info && Array.isArray(info.files) ? info.files : []
+        }
+        updateCacheButton()
+      } catch (err) {
+        console.warn('[transcode] 读取缓存统计失败：', err)
+      }
+      return transcodeCacheSnapshot
+    }
 
     function escapeHtml (s) {
       return String(s).replace(/[&<>"']/g, c => ({
@@ -3298,8 +3411,43 @@
       if (!path) return
       markUnplayable(path)
       if (currentPath !== path) return
+      hideTranscodeMark()
       nowTitle.textContent = '这首歌无法播放，已跳过'
       next(false, shouldPlay)
+    }
+
+    let transcodeMarkTimer = null
+
+    /* 歌名前的转码状态：等待时转圈；成功后对号轻轻弹出来，停一下再淡出。
+       切换歌曲 / 失败 / 扫描时立即收起。 */
+    function hideTranscodeMark () {
+      clearTimeout(transcodeMarkTimer)
+      transcodeMarkTimer = null
+      transcodeMark.classList.remove('loading', 'done', 'leaving')
+    }
+
+    function showTranscodeLoading (path) {
+      if (currentPath !== path) return
+      clearTimeout(transcodeMarkTimer)
+      transcodeMarkTimer = null
+      transcodeMark.classList.remove('done', 'leaving')
+      transcodeMark.classList.add('loading')
+    }
+
+    function showTranscodeDone (path) {
+      if (currentPath !== path) return
+      clearTimeout(transcodeMarkTimer)
+      transcodeMarkTimer = null
+      transcodeMark.classList.remove('loading', 'leaving')
+      transcodeMark.classList.add('done')
+      transcodeMarkTimer = setTimeout(() => {
+        transcodeMark.classList.remove('done')
+        transcodeMark.classList.add('leaving')
+        transcodeMarkTimer = setTimeout(() => {
+          transcodeMark.classList.remove('leaving')
+          transcodeMarkTimer = null
+        }, 560)
+      }, 900)
     }
 
     /* 直接播失败时：先让主进程用 ffmpeg 转一份 FLAC 到缓存，再自动重试。
@@ -3315,7 +3463,7 @@
       }
       transcodeAttempts.set(path, attempts + 1)
       transcodeWaiting.add(path)
-      if (currentPath === path) nowTitle.textContent = '正在转码这首歌，稍候…'
+      showTranscodeLoading(path)
       Promise.resolve(window.player.transcodeFile(path)).then(result => {
         transcodeWaiting.delete(path)
         if (result && result.ok) {
@@ -3324,7 +3472,9 @@
           if (item && currentPath === path) {
             // 正在等这首：转好直接接着播；原本处于暂停/不出声状态的，只换源不出声
             play(item, playingPlaylistId, { auto: true, manual: true, autoplay: wantsPlayback })
+            showTranscodeDone(path)
           }
+          refreshTranscodeCacheInfo()
         } else {
           handleUnplayable(path, shouldPlay)
         }
@@ -3359,6 +3509,8 @@
         rebuildShuffleSeqKeepHistory(songsOf(getPlaylist(playingPlaylistId)).map(s => s.path), item.path)
       }
       const prev = currentPath
+      // 换歌时把上一首的转码状态图标收起；同一首转码成功后的自动重播则保留 loading 到 done 的接力
+      if (prev !== item.path) hideTranscodeMark()
       currentPath = item.path
       // 播放行由 .playing 负责；清掉单击留下的 .selected / 5 秒淡隐。
       // 双击时第一下 click 会先挂上淡隐，4 秒后 .fading 会把 .playing 的背景顶掉（闪一下）。
@@ -3584,7 +3736,15 @@
       if (modalResolve) { modalResolve(value); modalResolve = null }
     }
 
+    function resetModalExtras () {
+      modalDetail.hidden = true
+      modalDetail.textContent = '详情'
+      modalDetail.setAttribute('aria-expanded', 'false')
+      modalEl.classList.remove('cache-modal')
+    }
+
     function openPrompt ({ title, value = '', placeholder = '' }) {
+      resetModalExtras()
       modalMode = 'prompt'
       modalTitle.textContent = title
       modalOk.textContent = '确认'
@@ -3601,6 +3761,7 @@
     }
 
     function openConfirm ({ title, text, okText = '确认' }) {
+      resetModalExtras()
       modalMode = 'confirm'
       modalTitle.textContent = title
       modalBody.innerHTML = `<p>${escapeHtml(text)}</p>`
@@ -3612,6 +3773,7 @@
 
     /* 只是告诉用户一件事：只有一个「知道了」按钮 */
     function openAlert ({ title, text }) {
+      resetModalExtras()
       modalMode = 'alert'
       modalTitle.textContent = title
       modalBody.innerHTML = `<p>${escapeHtml(text)}</p>`
@@ -3619,6 +3781,78 @@
       modalCancel.style.display = 'none'
       modalMask.classList.add('show')
       return new Promise(resolve => { modalResolve = resolve })
+    }
+
+    function openCacheConfirm ({ text, detailHtml }) {
+      resetModalExtras()
+      modalMode = 'confirm'
+      modalEl.classList.add('cache-modal')
+      modalTitle.textContent = '清理转码缓存'
+      modalBody.innerHTML = `<p>${escapeHtml(text)}</p><div class="cache-detail" id="cacheDetail" hidden>${detailHtml}</div>`
+      modalOk.textContent = '确认'
+      modalCancel.style.display = ''
+      modalDetail.hidden = false
+      modalDetail.textContent = '详情'
+      modalDetail.setAttribute('aria-expanded', 'false')
+      modalMask.classList.add('show')
+      return new Promise(resolve => { modalResolve = resolve })
+    }
+
+    function currentlyPlayingCacheName () {
+      const item = libraryItems.find(it => it.path === currentPath)
+      return item && item.playUrl ? cacheFileNameFromUrl(item.playUrl) : ''
+    }
+
+    /* 「缓存」入口：确认框 →（可选）展开详情 → 清理。详情里的歌单来自当前曲库中
+       确实指向现存缓存文件的歌曲；实际计数和磁盘占用以主进程报的为准。 */
+    async function openCacheClearDialog () {
+      const info = await refreshTranscodeCacheInfo()
+      if (!info.count) return
+      const infoNames = new Set(info.files.map(f => f.name))
+      const cachedItems = libraryItems.filter(it => it.playUrl && infoNames.has(cacheFileNameFromUrl(it.playUrl)))
+      const listHtml = cachedItems.length
+        ? `<ul class="cache-detail-list">${cachedItems.map(it => `<li>${escapeHtml(it.name)}${it.artist ? ' — ' + escapeHtml(it.artist) : ''}</li>`).join('')}</ul>`
+        : ''
+      const extra = Math.max(0, info.count - cachedItems.length)
+      const detailHtml = [
+        '<p>这个播放器并不能直接播放所有音频格式。遇到不支持的格式时，播放器会自动用内置的 ffmpeg 把它转成 FLAC，并存到缓存里；播放时读取的也是这份缓存。</p>',
+        '<p>缓存位置：<code>%APPDATA%\\LocalMusic\\transcode-cache\\</code></p>',
+        '<p>清理缓存不会删除或改动你的原歌曲；只是之后播放这些歌时需要重新转码，缓存也会重新生成。</p>',
+        `<p>目前已转码 ${info.count} 首${cachedItems.length ? '：' : '。'}</p>`,
+        listHtml,
+        extra > 0 ? `<p class="cache-detail-muted">另有 ${extra} 个缓存文件对应的歌曲已不在当前曲库中。</p>` : '',
+        '<p>如果不想产生缓存，可以用「批量转码」文件夹里的批量转码脚本，把歌曲提前转成播放器支持的 FLAC，再播放转好的文件。</p>'
+      ].join('')
+      const text = `现有转码缓存：${info.count} 首，共计 ${formatCacheBytes(info.bytes)}。是否清理？`
+      const confirmed = await openCacheConfirm({ text, detailHtml })
+      if (!confirmed) return
+      let result
+      try {
+        result = await window.player.clearTranscodeCache(currentlyPlayingCacheName())
+      } catch (err) {
+        await openAlert({ title: '清理转码缓存失败', text: err && err.message ? err.message : String(err) })
+        return
+      }
+      if (!result || result.ok === false) {
+        await openAlert({ title: '清理转码缓存失败', text: '清理时出错了，缓存没有被改动。' })
+        return
+      }
+      const remaining = new Set((result.files || []).map(f => f.name))
+      for (const it of libraryItems) {
+        if (it.playUrl && !remaining.has(cacheFileNameFromUrl(it.playUrl))) it.playUrl = null
+      }
+      transcodeCacheSnapshot = {
+        count: Number(result.count) || 0,
+        bytes: Number(result.bytes) || 0,
+        files: Array.isArray(result.files) ? result.files : []
+      }
+      updateCacheButton()
+      const parts = []
+      parts.push(result.removed > 0
+        ? `已清理 ${result.removed} 首，释放 ${formatCacheBytes(result.freedBytes)}。`
+        : '没有缓存被清理。')
+      if (result.skipped > 0) parts.push(`另有 ${result.skipped} 首正在使用或暂时无法删除，已跳过。`)
+      await openAlert({ title: '清理转码缓存', text: parts.join('') })
     }
 
     modalClose.onclick = () => closeModal(null)
@@ -3634,6 +3868,15 @@
     modalMask.addEventListener('click', e => {
       if (e.target === modalMask) closeModal(null)
     })
+    modalDetail.onclick = () => {
+      const detail = document.getElementById('cacheDetail')
+      if (!detail) return
+      const willShow = detail.hidden
+      detail.hidden = !willShow
+      modalDetail.textContent = willShow ? '收起' : '详情'
+      modalDetail.setAttribute('aria-expanded', String(willShow))
+    }
+    cacheBtn.onclick = () => { openCacheClearDialog() }
 
     /* 切歌单：可见的那二十来行各自翻一下，翻出 100ms + 翻入 110ms
        两条实测约束决定了这个写法：
@@ -4614,8 +4857,7 @@
 
     /* ---------- 加载 ---------- */
     async function loadFolder (dir) {
-      pathEl.textContent = dir
-      pathEl.title = dir
+      hideTranscodeMark()
       pickBtn.classList.add('disabled')
       nowTitle.textContent = '扫描中…'
       const started = Date.now()
@@ -4636,6 +4878,7 @@
         openAlert({ title: '扫描文件夹失败', text: `扫描这个文件夹时出错了：${message}` })
       } finally {
         pickBtn.classList.remove('disabled')
+        refreshTranscodeCacheInfo()
       }
     }
 
@@ -6793,6 +7036,7 @@
       updateModeButton()
       if (settings.lastFolder) await loadFolder(settings.lastFolder)
       else renderAll()
+      refreshTranscodeCacheInfo()
     })()
   </script>
 </body>

@@ -100,8 +100,10 @@ npx electron .
 ### 按需转码
 - 某首歌播放失败时才尝试；不是扫描时就预先转整个曲库。直接播失败时（Chromium 不支持该编码、典型是 `.wma` / `.ape` / `.aiff` / `.wv`，或者特殊编码的 m4a），主进程用打包里的 ffmpeg 转成 **FLAC**，写到 `<userData>\transcode-cache\`。
 - 文件名是 `<sha1(原路径)>-<mtime>-<size>.flac`。扫描到已有缓存就在 `item.playUrl` 带上；播放时优先用它。原文件变了或缓存被删，都会回到原文件并自动重转。原音频全程只读，不会修改。
-- 转码在后台串行执行（一次只跑一首），期间 `nowTitle` 临时显示「正在转码这首歌，稍候…」。当前还在等这首时，转好会自动接着播；如果转码期间已经点了别的歌，转好的结果只缓存在后台，不会抢回播放。同一首在一次播放尝试里只自动重转一次，失败或转完仍播不了就标灰跳过。
+- 转码在后台串行执行（一次只跑一首）。等待期间，底栏「当前播放：」的歌名前会显示转圈图标，歌名照常显示；转好后转圈换成对号（弹性出现，约 0.9 秒后淡出并收起），切歌或失败时立即收起。当前还在等这首时，转好会自动接着播；如果转码期间已经点了别的歌，转好的结果只缓存在后台，不会抢回播放。同一首在一次播放尝试里只自动重转一次，失败或转完仍播不了就标灰跳过。
 - 缓存目录就是我们说的“缓存”：想省空间可以直接删 `<userData>\transcode-cache\`（`userData` 在 `%APPDATA%\LocalMusic`），下次播到那些歌会重新转。旧版本留下的过期缓存（源文件已变）目前不会自动清理，也可以一并删。
+- 顶栏「本地音乐」右边的文件夹路径不再显示，原地换成浅灰的「缓存」按钮：只在有缓存时出现，悬停 title 显示首数和体积。点击弹出清理确认框：「现有转码缓存：n 首，共计 x。是否清理？」按钮是「详情 / 取消 / 确认」；「详情」在同一个弹窗里展开转码原理、缓存位置和已转码歌曲列表。
+- 确认清理只删 `transcode-cache\` 里的 FLAC；当前正在播放的缓存（以及被系统暂时占用、删不掉的）会主动跳过，不打断播放。清完会提示清理和释放了多少；已清掉的 `item.playUrl` 一并清掉，下次播到这些歌会重新转码。缓存清零后按钮隐藏。
 
 ### 播放模式
 - 列表：按队列顺序走，走到头绕回第一首。
@@ -333,14 +335,25 @@ play(item, fromPlaylistId, { auto = false, manual = false, autoplay = true })
 
 ## 批量转码脚本
 
-目录版压缩包根目录里的 `批量转码.cmd`（配 `batch-convert.ps1`）是一个可选的本地批处理工具。它调用包里已有的 `resources\ffmpeg.exe`，把选中的整个文件夹里的不兼容格式（默认 `.wma .ape .aiff .aif .wv`）批量转成 FLAC：
+目录版发布包解压后，播放器目录与批量转码目录同级（顶层不是全塞在播放器里面）：
+
+```
+LocalMusic\              目录版播放器
+批量转码\                 独立、可选、和播放器同级
+  注意事项.txt           用户自己写注意事项（目前是占位）
+  批量转码.cmd           双击入口
+  _internal\
+    batch-convert.ps1    PowerShell 实现，不用手动运行
+```
+
+它是可选的本地批处理工具，调用兄弟目录 `LocalMusic\resources\ffmpeg.exe`，把选中的整个文件夹里的不兼容格式（默认 `.wma .ape .aiff .aif .wv`）批量转成 FLAC：
 
 - 双击 `批量转码.cmd` 会弹出选择文件夹；也可以把文件夹拖到它上面。
 - 默认输出到所选文件夹里的 `转码输出\`，保持原来的子目录结构；已有同名输出会跳过，原文件不改不删。
-- 在终端里调用 `batch-convert.ps1` 还支持 `-All`（把所有音频转 FLAC）、`-Out <目录>`、`-Yes`、`-Help`。脚本需要 Windows PowerShell 5.1（系统自带），不装 Python。
+- 在终端里调用 `_internal\batch-convert.ps1` 还支持 `-All`（把所有音频转 FLAC）、`-Out <目录>`、`-Yes`、`-Help`。脚本需要 Windows PowerShell 5.1（系统自带），不装 Python；脚本也会在相邻目录里找 `resources\ffmpeg.exe`，播放器目录改了名也能找到。
 - 它适合想提前处理一整批文件的人；平时播放遇到不兼容格式，内置按需转码会更省事。
 
-两个脚本不进 `app.asar`：`package.json` 的 `files` 排除了 `tools/`，由 `extraFiles` 把 `tools/批量转码.cmd` 和 `tools/batch-convert.ps1` 复制到 `win-unpacked` 根目录。
+源码镜像在仓库的 `tools\批量转码\`。`package.json` 的 `files` 排除了 `tools/`，**不再**通过 `extraFiles` 把脚本塞进 `win-unpacked`；发布 zip 时把它作为一个兄弟文件夹放在 `LocalMusic\` 旁边，整个目录压进去。
 
 ---
 
@@ -359,6 +372,7 @@ npm exec -- electron-builder --win portable # 单文件
 
 - **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。整个文件夹压缩发人，解压就能跑，不用安装。
 - **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。自己临时用可以，发布不用。
+- **正式发布的 zip** 需要把 `release\win-unpacked\` 放到一个名为 `LocalMusic\` 的顶层目录里，再把 `tools\批量转码\` 复制为与它同级的 `批量转码\`，压缩的是这两个文件夹的父目录。这样解压后顶层看到的是 `LocalMusic\` 和 `批量转码\` 两个并列目录。
 
 打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
 
@@ -382,11 +396,11 @@ npm exec -- electron-builder --win portable # 单文件
 ```
 index.html              界面 + 全部前端逻辑（6200 多行）
 main.js                 主进程：扫描、选文件夹、读写 settings、响度分析、按需转码
-preload.js              桥接：selectFolder / scanFolder / getSettings / setSettings / getLoudness / transcodeFile
+preload.js              桥接：selectFolder / scanFolder / getSettings / setSettings / getLoudness / transcodeFile / transcodeCacheInfo / clearTranscodeCache
 package.json            依赖与打包配置
 vendor/ffmpeg.exe       响度分析用（79 MB，不进 git）
 assets/                 耳机原图 + 处理脚本 + 图标矢量源
-tools/                  批量转码.cmd + batch-convert.ps1（可选脚本，打包时复制到根目录）
+tools/批量转码/         注意事项.txt + 批量转码.cmd + _internal/batch-convert.ps1（可选，发布时放在 LocalMusic 同级）
 icon.ico
 ```
 

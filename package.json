@@ -47,14 +47,6 @@
       {
         "from": "LICENSE",
         "to": "LICENSE"
-      },
-      {
-        "from": "tools/批量转码.cmd",
-        "to": "批量转码.cmd"
-      },
-      {
-        "from": "tools/batch-convert.ps1",
-        "to": "batch-convert.ps1"
       }
     ],
     "win": {
