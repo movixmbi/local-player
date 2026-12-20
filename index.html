@@ -3821,7 +3821,7 @@
         `<p>目前已转码 ${info.count} 首${cachedItems.length ? '：' : '。'}</p>`,
         listHtml,
         extra > 0 ? `<p class="cache-detail-muted">另有 ${extra} 个缓存文件对应的歌曲已不在当前曲库中。</p>` : '',
-        '<p>如果不想产生缓存，可以用「批量转码」文件夹里的批量转码脚本，把歌曲提前转成播放器支持的 FLAC，再播放转好的文件。</p>'
+        '<p>如果不想产生缓存，可以用「批量转格式」文件夹里的批量转码脚本，把歌曲提前转成播放器支持的 FLAC，再播放转好的文件。</p>'
       ].join('')
       const text = `现有转码缓存：${info.count} 首，共计 ${formatCacheBytes(info.bytes)}。是否清理？`
       const confirmed = await openCacheConfirm({ text, detailHtml })
