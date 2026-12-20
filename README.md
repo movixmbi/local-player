@@ -340,7 +340,7 @@ play(item, fromPlaylistId, { auto = false, manual = false, autoplay = true })
 ```
 LocalMusic\              目录版播放器
 批量转码\                 独立、可选、和播放器同级
-  注意事项.txt           用户自己写注意事项（目前是占位）
+  使用说明.txt           用户自己写注意事项（目前是占位）
   批量转码.cmd           双击入口
   _internal\
     batch-convert.ps1    PowerShell 实现，不用手动运行
@@ -400,7 +400,7 @@ preload.js              桥接：selectFolder / scanFolder / getSettings / setSe
 package.json            依赖与打包配置
 vendor/ffmpeg.exe       响度分析用（79 MB，不进 git）
 assets/                 耳机原图 + 处理脚本 + 图标矢量源
-tools/批量转码/         注意事项.txt + 批量转码.cmd + _internal/batch-convert.ps1（可选，发布时放在 LocalMusic 同级）
+tools/批量转码/         使用说明.txt + 批量转码.cmd + _internal/batch-convert.ps1（可选，发布时放在 LocalMusic 同级）
 icon.ico
 ```
 
