@@ -4,6 +4,7 @@ const fs = require('fs/promises')
 const fsSync = require('fs')
 const { pathToFileURL } = require('url')
 const { spawn } = require('child_process')
+const crypto = require('crypto')
 
 // 开发版和打包版共用同一份数据目录，避免歌单分叉
 app.setPath('userData', path.join(app.getPath('appData'), 'LocalMusic'))
@@ -121,6 +122,11 @@ async function scanFolder (dir) {
 
   const list = items.filter(Boolean)
   list.sort((a, b) => a.fileName.localeCompare(b.fileName, 'zh-CN'))
+  // 之前按需转好的 FLAC 还在缓存里：直接把缓存地址带上，这次不用再等转码。
+  for (const item of list) {
+    const cached = cachedTranscodeUrl(item.path, item.mtime, item.size)
+    if (cached) item.playUrl = cached
+  }
   console.log(`[scan] ${list.length} 首，用时 ${Date.now() - started} ms`)
   return list
 }
@@ -364,6 +370,142 @@ function pumpLoudness () {
   }
 }
 
+/* ---------- 按需转码 ----------
+   播放器遇到 Chromium 不支持的格式（WMA / APE / AIFF / WV，或某些特殊编码的
+   m4a）时，渲染进程会让这里用同一个 ffmpeg 把它转成 FLAC，写进 userData 下的
+   transcode-cache。原音频只读，缓存按「路径 + mtime + size」命名；清掉缓存或
+   文件变了，下次播放会自动重转。转码串行，避免连点几首时同时开一堆 ffmpeg。 */
+const TRANSCODE_TIMEOUT_MS = 20 * 60 * 1000
+const transcodeProcs = new Set()
+const transcodeJobs = new Map()
+let transcodeTail = Promise.resolve()
+
+function transcodeDirPath () {
+  return path.join(app.getPath('userData'), 'transcode-cache')
+}
+
+function transcodeFilePath (file, mtime, size) {
+  const key = crypto.createHash('sha1').update(file, 'utf8').digest('hex')
+  return path.join(transcodeDirPath(), `${key}-${Math.round(mtime)}-${size}.flac`)
+}
+
+/* 扫描/重扫时用：已有且非空的缓存文件直接把地址给界面。 */
+function cachedTranscodeUrl (file, mtime, size) {
+  try {
+    const out = transcodeFilePath(file, mtime, size)
+    const st = fsSync.statSync(out)
+    if (st.isFile() && st.size > 0) return pathToFileURL(out).href
+  } catch {}
+  return null
+}
+
+async function doTranscode (file) {
+  if (!ffmpegReady()) return { ok: false, error: '找不到 ffmpeg' }
+  let stat
+  try {
+    stat = await fs.stat(file)
+  } catch {
+    return { ok: false, error: '源文件读不到' }
+  }
+  if (!stat.isFile()) return { ok: false, error: '源文件不是普通文件' }
+  const outFile = transcodeFilePath(file, Math.round(stat.mtimeMs), stat.size)
+  try {
+    const old = await fs.stat(outFile)
+    if (old.isFile() && old.size > 0) return { ok: true, url: pathToFileURL(outFile).href, cached: true }
+  } catch {}
+
+  try {
+    await fs.mkdir(transcodeDirPath(), { recursive: true })
+  } catch (err) {
+    return { ok: false, error: `建不了转码缓存目录：${err.message}` }
+  }
+  const tmpFile = path.join(transcodeDirPath(), `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.flac`)
+  const args = [
+    '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+    '-i', file,
+    '-vn', '-map', '0:a:0',
+    '-c:a', 'flac', '-compression_level', '5',
+    '-f', 'flac', tmpFile
+  ]
+  const result = await new Promise(resolve => {
+    let settled = false
+    let stderr = ''
+    let proc = null
+    let timer = null
+    const finish = value => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (proc) transcodeProcs.delete(proc)
+      resolve(value)
+    }
+    const cleanupTmp = () => {
+      try { fsSync.unlinkSync(tmpFile) } catch {}
+    }
+    try {
+      proc = spawn(FFMPEG_PATH, args, { windowsHide: true })
+      transcodeProcs.add(proc)
+    } catch (err) {
+      return finish({ ok: false, error: `ffmpeg 启动失败：${err.message}` })
+    }
+    proc.stderr.on('data', chunk => {
+      stderr += chunk.toString()
+      if (stderr.length > 8000) stderr = stderr.slice(-4000)
+    })
+    proc.on('error', err => {
+      cleanupTmp()
+      finish({ ok: false, error: `ffmpeg 启动失败：${err.message}` })
+    })
+    proc.on('close', code => {
+      if (code === 0) {
+        try {
+          const st = fsSync.statSync(tmpFile)
+          if (!st.isFile() || st.size === 0) throw new Error('输出为空')
+          fsSync.renameSync(tmpFile, outFile)
+          finish({ ok: true, url: pathToFileURL(outFile).href })
+        } catch (err) {
+          cleanupTmp()
+          finish({ ok: false, error: `转码结果保存失败：${err.message}` })
+        }
+      } else {
+        cleanupTmp()
+        const last = stderr.trim().split(/\r?\n/).filter(Boolean).pop()
+        finish({ ok: false, error: last || `ffmpeg 退出码 ${code}` })
+      }
+    })
+    timer = setTimeout(() => {
+      try { proc.kill() } catch {}
+      cleanupTmp()
+      finish({ ok: false, error: '转码超时' })
+    }, TRANSCODE_TIMEOUT_MS)
+  })
+  return result
+}
+
+/* 同一个文件同时只排一个任务；所有文件串行，一次只跑一个 ffmpeg。 */
+function transcodeFile (file) {
+  const key = path.resolve(file)
+  if (transcodeJobs.has(key)) return transcodeJobs.get(key)
+  const job = transcodeTail
+    .then(() => doTranscode(key))
+    .catch(err => ({ ok: false, error: err && err.message ? err.message : String(err) }))
+  transcodeTail = job.then(() => {}, () => {})
+  transcodeJobs.set(key, job)
+  job.then(() => transcodeJobs.delete(key), () => transcodeJobs.delete(key))
+  return job
+}
+
+/* 上次异常退出留下的半截临时文件，下次启动时顺手清掉。 */
+async function cleanupTranscodeTemps () {
+  try {
+    const names = await fs.readdir(transcodeDirPath())
+    for (const name of names) {
+      if (!name.startsWith('.tmp-')) continue
+      try { await fs.unlink(path.join(transcodeDirPath(), name)) } catch {}
+    }
+  } catch {}
+}
+
 function createWindow () {
   const win = new BrowserWindow({
     width: 1180,
@@ -453,6 +595,12 @@ ipcMain.handle('library:scan', async (event, dir) => {
 
 ipcMain.handle('loudness:get', () => readLoudnessCache())
 
+ipcMain.handle('transcode:file', async (_event, file) => {
+  if (typeof file !== 'string' || !file) return { ok: false, error: '无效的文件路径' }
+  if (!AUDIO_EXTS.has(path.extname(file).toLowerCase())) return { ok: false, error: '不是支持的音频扩展名' }
+  return transcodeFile(file)
+})
+
 ipcMain.handle('settings:get', () => readSettings())
 
 ipcMain.handle('settings:set', (_event, patch) => writeSettings(patch))
@@ -468,6 +616,7 @@ if (gotSingleInstanceLock) {
   app.whenReady().then(() => {
     // 让 Windows 任务栏用我们自己的图标分组，而不是用 electron.exe 的默认图标
     app.setAppUserModelId('com.local.music')
+    cleanupTranscodeTemps()
     createWindow()
 
     app.on('activate', () => {
@@ -485,6 +634,10 @@ app.on('will-quit', () => {
     try { proc.kill() } catch {}
   }
   loudnessProcs.clear()
+  for (const proc of transcodeProcs) {
+    try { proc.kill() } catch {}
+  }
+  transcodeProcs.clear()
   clearTimeout(loudnessSaveTimer)
   try {
     fsSync.mkdirSync(path.dirname(loudnessPath()), { recursive: true })

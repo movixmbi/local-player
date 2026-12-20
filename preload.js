@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('player', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   showItemInFolder: (filePath) => ipcRenderer.invoke('shell:show-item', filePath),
+  // 按需转码：遇到不能直接播的格式，转成缓存里的 FLAC 再播
+  transcodeFile: (filePath) => ipcRenderer.invoke('transcode:file', filePath),
   // 响度表：启动时取一次全量，之后每分析完一首推一条
   getLoudness: () => ipcRenderer.invoke('loudness:get'),
   onLoudness: (callback) => {

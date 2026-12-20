@@ -1686,6 +1686,7 @@
     }
 
     .queue-acts button:hover { background: var(--accent-dim); color: var(--accent); }
+    .queue-acts button:disabled { pointer-events: none; }
     /* 整条两端的圆角由容器裁出来，这里只负责让悬浮底色贴合两端 */
     .queue-acts button:first-child { border-radius: 6px 0 0 6px; }
     .queue-acts button:last-child { border-radius: 0 6px 6px 0; }
@@ -2208,6 +2209,7 @@
           <div class="menu-item" data-mode="list"></div>
           <div class="menu-item" data-mode="single"></div>
           <div class="menu-item" data-mode="shuffle"></div>
+          <div class="menu-item" data-mode="stop"></div>
         </div>
       </div>
       <span id="cur">0:00</span>
@@ -2331,18 +2333,20 @@
     /* 当前这首「本来要不要出声」：播放失败时据此决定跳过要不要自动开播 */
     let wantsPlayback = false
 
-    const MODES = ['list', 'single', 'shuffle']
+    const MODES = ['list', 'single', 'shuffle', 'stop']
 
     /* 播放模式图标：纯线条，颜色跟随 currentColor（平时灰、激活蓝） */
     const SVG_ATTR = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"'
     const ICON_LIST = `<svg ${SVG_ATTR}><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`
     const ICON_SINGLE = `<svg ${SVG_ATTR}><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></svg>`
     const ICON_SHUFFLE = `<svg ${SVG_ATTR}><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></svg>`
+    const ICON_STOP = `<svg ${SVG_ATTR}><circle cx="12" cy="12" r="9"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/></svg>`
 
     const MODE_META = {
       list: { icon: ICON_LIST, title: '列表循环' },
       single: { icon: ICON_SINGLE, title: '单曲循环' },
-      shuffle: { icon: ICON_SHUFFLE, title: '随机播放' }
+      shuffle: { icon: ICON_SHUFFLE, title: '随机播放' },
+      stop: { icon: ICON_STOP, title: '播完即止' }
     }
 
     const BARS = '<span class="playing-bars"><i></i><i></i><i></i></span>'
@@ -2439,6 +2443,11 @@
        路径持久化在 settings.unplayable 里，下次启动直接变灰、不可操作、自动跳过。
        成功播放一首之后会把它从集合里摘掉 —— 文件修好了、重新编码了，标记就该失效。 */
     const unplayablePaths = new Set()
+
+    /* 按需转码的会话状态（不持久化）：正在等主进程转码的路径，以及已经试过一次转码的路径。
+       试过一次还播不了才标为不可播放，避免死循环。 */
+    const transcodeWaiting = new Set()
+    const transcodeAttempts = new Map()
 
     function escapeHtml (s) {
       return String(s).replace(/[&<>"']/g, c => ({
@@ -3293,6 +3302,38 @@
       next(false, shouldPlay)
     }
 
+    /* 直接播失败时：先让主进程用 ffmpeg 转一份 FLAC 到缓存，再自动重试。
+       同一首只在这一条链路上自动试一次；转码失败，或转完仍播不了，才真的标灰跳过。
+       如果转码期间用户已经切走，成功后只把可播放地址记到 item 上，不抢回播放。 */
+    function handlePlaybackFailure (path, shouldPlay = true) {
+      if (!path) return
+      if (transcodeWaiting.has(path)) return
+      const attempts = transcodeAttempts.get(path) || 0
+      if (attempts >= 1 || !window.player.transcodeFile) {
+        handleUnplayable(path, shouldPlay)
+        return
+      }
+      transcodeAttempts.set(path, attempts + 1)
+      transcodeWaiting.add(path)
+      if (currentPath === path) nowTitle.textContent = '正在转码这首歌，稍候…'
+      Promise.resolve(window.player.transcodeFile(path)).then(result => {
+        transcodeWaiting.delete(path)
+        if (result && result.ok) {
+          const item = libraryItems.find(it => it.path === path)
+          if (item) item.playUrl = result.url
+          if (item && currentPath === path) {
+            // 正在等这首：转好直接接着播；原本处于暂停/不出声状态的，只换源不出声
+            play(item, playingPlaylistId, { auto: true, manual: true, autoplay: wantsPlayback })
+          }
+        } else {
+          handleUnplayable(path, shouldPlay)
+        }
+      }).catch(() => {
+        transcodeWaiting.delete(path)
+        handleUnplayable(path, shouldPlay)
+      })
+    }
+
     /* ---------- 播放 ----------
        所有开播路径都从这里出去。第三个参数有三个开关：
          auto: 由 next/prev 内部推进 —— 不重置插队队列，也不重洗随机序列
@@ -3336,7 +3377,8 @@
       trackGain = gainForPath(item.path)
       applyOutputGain(false)
 
-      audio.src = item.url
+      // 有按需转码的缓存就用缓存；缓存被清了就退回原文件（失败后再触发重转）。
+      audio.src = item.playUrl || item.url
       const playingPath = item.path
       wantsPlayback = autoplay
       if (autoplay) {
@@ -3345,7 +3387,7 @@
           if (err && err.name === 'AbortError') return
           // 已经切走了：这次失败属于上一首，不能拿它标记当前
           if (currentPath !== playingPath) return
-          handleUnplayable(playingPath, autoplay)
+          handlePlaybackFailure(playingPath, autoplay)
         })
       }
 
@@ -3983,6 +4025,11 @@
       if (loopItem) loopItem.textContent = songLoopLabel(menuSongPath)
       if (onceItem) onceItem.textContent = songOnceLabel(menuSongPath)
       if (nextItem) nextItem.textContent = songNextLabel(menuSongPath)
+      // 持久「播完即止」模式已经决定了这首歌会停：一次性的单曲循环 / 播完即止
+      // 在这时既重复又冲突，两个入口都置灰。其他菜单项不受影响。
+      const stopMode = playMode === 'stop'
+      if (loopItem) loopItem.classList.toggle('disabled', stopMode)
+      if (onceItem) onceItem.classList.toggle('disabled', stopMode)
     }
 
     /* 取消「播完即止」只撤掉"播完就停"这句话本身，不碰进度、不碰播放模式。 */
@@ -5355,12 +5402,13 @@
       const item = [...queueList.querySelectorAll('.queue-item')].find(el => el.dataset.path === path)
       if (!item) return
       queueActsPath = path
+      const lockedByStopMode = playMode === 'stop'
       const acts = document.createElement('div')
       acts.className = 'queue-acts'
       acts.innerHTML = `
         <button data-act="next">${songNextLabel(path)}</button>
-        <button data-act="loop">${songLoopLabel(path)}</button>
-        <button data-act="once">${songOnceLabel(path)}</button>
+        <button data-act="loop"${lockedByStopMode ? ' disabled' : ''}>${songLoopLabel(path)}</button>
+        <button data-act="once"${lockedByStopMode ? ' disabled' : ''}>${songOnceLabel(path)}</button>
         <button data-act="skip">跳过</button>`
       item.after(acts)
       // 隔两帧再加 open，否则 0 → 30px 的高度过渡不会发生
@@ -5455,6 +5503,7 @@
       e.stopPropagation()
       const act = btn.dataset.act
       const path = queueActsPath
+      if (playMode === 'stop' && (act === 'loop' || act === 'once')) return
       closeQueueActs()
       if (act === 'next') {
         clearStopAfter()
@@ -5773,7 +5822,7 @@
     }
 
     /* 播放模式只走这一个入口：底部菜单和歌曲/队列右键的「单曲循环」都调它。
-       切到单曲只改 playMode，orderMode 保持进入前那套；离开单曲去列表时才回列表顺序。
+       切到单曲 / 播完即止只改 playMode，orderMode 保持进入前那套；离开单曲去列表时才回列表顺序。
        按约定，切换播放模式也会撤掉尚未生效的「播完即止」。 */
     async function switchPlayMode (nextMode) {
       if (!MODES.includes(nextMode) || nextMode === playMode) return false
@@ -5793,7 +5842,10 @@
         : null
 
       playMode = nextMode
-      // 顺序来源单独记：切到单曲不改变它 —— 单曲只是「播完重播」的开关
+      // 队列里可能正展开着某首歌的操作条：模式变了就收起，避免上面的按钮状态
+      // 还停留在切换前（尤其进入持久「播完即止」时要灰掉那两项）。
+      if (queueActsPath) closeQueueActs()
+      // 顺序来源单独记：切到单曲 / 播完即止不改变它
       if (nextMode === 'shuffle') {
         orderMode = 'shuffle'
         // 切进随机模式时立刻洗一轮，这样「下一首」从此刻起就是确定的
@@ -6059,6 +6111,7 @@
       document.body.classList.remove('audio-paused')
       // 能播出来了：之前记的「坏歌」标记作废（文件可能修好了、重新编码了）
       if (currentPath && unplayablePaths.has(currentPath)) unmarkUnplayable(currentPath)
+      if (currentPath) transcodeAttempts.delete(currentPath)
     }
     audio.onpause = () => {
       playBtn.classList.remove('playing'); hpWrap.classList.remove('playing'); waveLive.classList.remove('playing')
@@ -6074,7 +6127,7 @@
       audio.play().catch(err => {
         if (err && err.name === 'AbortError') return
         if (currentPath !== path) return
-        handleUnplayable(path, true)
+        handlePlaybackFailure(path, true)
       })
     }
 
@@ -6100,6 +6153,10 @@
       // 3) 持久的单曲循环模式（现在也包含从歌曲菜单 / 队列操作条进入的）
       if (playMode === 'single') {
         replayCurrent()
+      } else if (playMode === 'stop') {
+        // 持久的「播完即止」模式：停在歌尾，不自动切歌，模式保持不变。
+        // 手动点别的歌 / 上一首 / 下一首仍会照常播放，然后再在歌尾停住。
+        wantsPlayback = false
       } else {
         next()
       }
@@ -6108,7 +6165,7 @@
        在这里统一兜底。按「本来要不要出声」决定跳过时顺不顺便开播。 */
     audio.onerror = () => {
       if (!currentPath) return
-      handleUnplayable(currentPath, wantsPlayback)
+      handlePlaybackFailure(currentPath, wantsPlayback)
     }
     audio.onloadedmetadata = () => {
       totalEl.textContent = fmtDuration(audio.duration)
@@ -6375,6 +6432,8 @@
       const act = item.dataset.act
       const path = menuSongPath
       songMoreMenu.classList.remove('show')
+      // 持久「播完即止」模式下这两项已置灰；这里再挡一次程序点击。
+      if (playMode === 'stop' && (act === 'loop' || act === 'once')) return
       if (act === 'skip') toggleSkip(path)
       else if (act === 'next') {
         clearStopAfter()
@@ -6566,7 +6625,7 @@
         audio.play().catch(err => {
           if (err && err.name === 'AbortError') return
           if (!path || currentPath !== path) return
-          handleUnplayable(path, true)
+          handlePlaybackFailure(path, true)
         })
       } else {
         wantsPlayback = false
