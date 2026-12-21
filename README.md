@@ -346,11 +346,12 @@ LocalMusic\              目录版播放器
     batch-convert.ps1    PowerShell 实现，不用手动运行
 ```
 
-它是可选的本地批处理工具，调用兄弟目录 `LocalMusic\resources\ffmpeg.exe`，把选中的整个文件夹里的不兼容格式（默认 `.wma .ape .aiff .aif .wv`）批量转成 FLAC：
+它是可选的本地批处理工具，调用兄弟目录 `LocalMusic\resources\ffmpeg.exe`，把选中的整个文件夹里播放器不能直接播放的格式（`.wma .ape .aiff .aif .wv`）批量转成 FLAC：
 
 - 双击 `批量转码.cmd` 会弹出选择文件夹；也可以把文件夹拖到它上面。
+- 脚本只转换上述五种扩展名，不改动 MP3 / WAV / FLAC / M4A / OGG / OPUS / AAC 等播放器已经能直接播放的格式。判断依据是扩展名，不逐首试播。
 - 默认输出到所选文件夹里的 `转码输出\`，保持原来的子目录结构；已有同名输出会跳过，原文件不改不删。
-- 在终端里调用 `_internal\batch-convert.ps1` 还支持 `-All`（把所有音频转 FLAC）、`-Out <目录>`、`-Yes`、`-Help`。脚本需要 Windows PowerShell 5.1（系统自带），不装 Python；脚本也会在相邻目录里找 `resources\ffmpeg.exe`，播放器目录改了名也能找到。
+- 在终端里调用 `_internal\batch-convert.ps1` 还支持 `-Out <目录>`、`-Yes`、`-Help`。脚本需要 Windows PowerShell 5.1（系统自带），不装 Python；脚本也会在相邻目录里找 `resources\ffmpeg.exe`，播放器目录改了名也能找到。
 - 它适合想提前处理一整批文件的人；平时播放遇到不兼容格式，内置按需转码会更省事。
 
 源码镜像在仓库的 `tools\批量转格式\`。`package.json` 的 `files` 排除了 `tools/`，**不再**通过 `extraFiles` 把脚本塞进 `win-unpacked`；发布 zip 时把它作为一个兄弟文件夹放在 `LocalMusic\` 旁边，整个目录压进去。

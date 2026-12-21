@@ -1,5 +1,4 @@
 ﻿param(
-    [switch]$All,
     [switch]$Yes,
     [switch]$Help,
     [string]$Out = "",
@@ -14,12 +13,11 @@ function Show-Usage {
     Write-Host ''
     Write-Host '把要转码的文件夹拖到「批量转码.cmd」上，或者直接双击它再选择文件夹。'
     Write-Host ''
-    Write-Host '默认只转换播放器不能直接播放的格式：.wma .ape .aiff .aif .wv'
+    Write-Host '只转换播放器不能直接播放的格式：.wma .ape .aiff .aif .wv'
     Write-Host '全部转成 FLAC，保存到所选文件夹下的「转码输出」子文件夹，保留原来的目录结构。'
     Write-Host '不修改、不删除原文件；已经转好的文件再次运行时会跳过。'
     Write-Host ''
     Write-Host '可选参数（在终端里调用本 ps1 时用）：'
-    Write-Host '  -All            转换所有音频为 FLAC（不只是不兼容的格式）'
     Write-Host '  -Out <目录>      指定输出目录（默认：所选文件夹\转码输出）'
     Write-Host '  -Yes            不询问确认，直接开始'
     Write-Host '  -Help           显示这份帮助'
@@ -97,23 +95,14 @@ $outDir = $outDir.TrimEnd('\')
 $outPrefix = $outDir + '\'
 
 $unsupportedExt = @('.wma', '.ape', '.aiff', '.aif', '.wv')
-$allExt = @('.mp3', '.flac', '.wav', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.wma', '.ape', '.aiff', '.aif', '.wv')
-if ($All) {
-    $wantedExt = @($allExt | Where-Object { $_ -ne '.flac' })
-} else {
-    $wantedExt = $unsupportedExt
-}
+$wantedExt = $unsupportedExt
 
 Write-Host ''
 Write-Host '本地音乐 - 批量转码' -ForegroundColor Cyan
 Write-Host "FFmpeg：$ffmpeg"
 Write-Host "来源：$sourcePath"
 Write-Host "输出：$outDir"
-if ($All) {
-    Write-Host '范围：把找到的音频统一转成 FLAC（无损音频会重新编码，可能占用较多磁盘）'
-} else {
-    Write-Host '范围：只转换播放器不能直接播放的格式（.wma .ape .aiff .aif .wv）→ FLAC'
-}
+Write-Host '范围：只转换播放器不能直接播放的格式（.wma .ape .aiff .aif .wv）→ FLAC'
 Write-Host '不会修改或删除原文件；输出目录里已经有的 FLAC 会跳过。'
 Write-Host ''
 
