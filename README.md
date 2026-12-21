@@ -27,9 +27,9 @@
 
 上面这个是GitHub官方的下载链接，但是GitHub有时候下载比较慢，可以试试第三方 GitHub 镜像（镜像可能失效或限速；如果失效就换一个，或者是在B站上提醒一下我，我会换成新的镜像连接）：
 
-- [镜像 1：gh-proxy.org](https://gh-proxy.org/https://github.com/movixmbi/local-player/releases/download/v0.2.0/LocalMusic-win-x64.zip)
-- [镜像 2：gh-proxy.com](https://gh-proxy.com/https://github.com/movixmbi/local-player/releases/download/v0.2.0/LocalMusic-win-x64.zip)
-- [镜像 3：ghproxy.net](https://ghproxy.net/https://github.com/movixmbi/local-player/releases/download/v0.2.0/LocalMusic-win-x64.zip)
+- [镜像 1：gh-proxy.org](https://gh-proxy.org/https://github.com/movixmbi/local-player/releases/download/v0.3.0/LocalMusic-win-x64.zip)
+- [镜像 2：gh-proxy.com](https://gh-proxy.com/https://github.com/movixmbi/local-player/releases/download/v0.3.0/LocalMusic-win-x64.zip)
+- [镜像 3：ghproxy.net](https://ghproxy.net/https://github.com/movixmbi/local-player/releases/download/v0.3.0/LocalMusic-win-x64.zip)
 
 <!-- 发新版本时：把上面三条镜像链接里的版本号一起改成新 tag。 -->
 
