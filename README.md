@@ -340,7 +340,7 @@ play(item, fromPlaylistId, { auto = false, manual = false, autoplay = true })
 ```
 LocalMusic\              目录版播放器
 批量转格式\               独立、可选、和播放器同级
-  使用说明.txt           用户自己写注意事项（目前是占位）
+  使用说明.txt           批量转码的使用说明与缓存说明
   批量转码.cmd           双击入口
   _internal\
     batch-convert.ps1    PowerShell 实现，不用手动运行
@@ -350,7 +350,7 @@ LocalMusic\              目录版播放器
 
 - 双击 `批量转码.cmd` 会弹出选择文件夹；也可以把文件夹拖到它上面。
 - 脚本只转换上述五种扩展名，不改动 MP3 / WAV / FLAC / M4A / OGG / OPUS / AAC 等播放器已经能直接播放的格式。判断依据是扩展名，不逐首试播。
-- 默认输出到所选文件夹里的 `转码输出\`，保持原来的子目录结构；已有同名输出会跳过，原文件不改不删。
+- 未指定 `-Out` 时，拖入 / 选择来源文件夹后会弹出窗口选择输出文件夹（建议新建一个，避免和原歌曲混在一起）；输出保持原来的子目录结构，已有同名输出会跳过，原文件不改不删。
 - 在终端里调用 `_internal\batch-convert.ps1` 还支持 `-Out <目录>`、`-Yes`、`-Help`。脚本需要 Windows PowerShell 5.1（系统自带），不装 Python；脚本也会在相邻目录里找 `resources\ffmpeg.exe`，播放器目录改了名也能找到。
 - 它适合想提前处理一整批文件的人；平时播放遇到不兼容格式，内置按需转码会更省事。
 
@@ -373,7 +373,7 @@ npm exec -- electron-builder --win portable # 单文件
 
 - **目录版** `release\win-unpacked\`，约 440 MB（含 `resources\ffmpeg.exe` 79 MB），启动 0.6–1.5 秒。整个文件夹压缩发人，解压就能跑，不用安装。
 - **单文件版** `release\LocalMusic.exe`，约 185 MB，启动更慢（每次双击都要把整包解压到 `%TEMP%`）。自己临时用可以，发布不用。
-- **正式发布的 zip** 需要把 `release\win-unpacked\` 放到一个名为 `LocalMusic\` 的顶层目录里，再把 `tools\批量转格式\` 复制为与它同级的 `批量转格式\`，压缩的是这两个文件夹的父目录。这样解压后顶层看到的是 `LocalMusic\` 和 `批量转格式\` 两个并列目录。
+- **正式发布的 zip** 需要把 `release\win-unpacked\` 放到一个名为 `LocalMusic\` 的顶层目录里，再把 `tools\批量转格式\` 复制为与它同级的 `批量转格式\`，把 `软件的功能描述.md` 放到顶层，最后压缩这个父目录。这样解压后顶层看到的是 `LocalMusic\`、`批量转格式\` 两个并列目录和 `软件的功能描述.md`。
 
 打包前确认 `vendor\ffmpeg.exe` 在：`package.json` 的 `extraResources` 会把它复制到 `resources\ffmpeg.exe`，打包后 `main.js` 从 `process.resourcesPath` 取。少了它不会打不出包，但响度归一化会静默失效。`vendor/ffmpeg.exe` 不进 git（79 MB），换机器后从 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 或 gyan.dev 的构建里取一个 Windows x64 的 `ffmpeg.exe` 放进去即可。
 
@@ -402,6 +402,7 @@ package.json            依赖与打包配置
 vendor/ffmpeg.exe       响度分析用（79 MB，不进 git）
 assets/                 耳机原图 + 处理脚本 + 图标矢量源
 tools/批量转格式/         使用说明.txt + 批量转码.cmd + _internal/batch-convert.ps1（可选，发布时放在 LocalMusic 同级）
+软件的功能描述.md       给用户看的功能说明
 icon.ico
 ```
 

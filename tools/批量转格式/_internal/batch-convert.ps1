@@ -14,11 +14,11 @@ function Show-Usage {
     Write-Host '把要转码的文件夹拖到「批量转码.cmd」上，或者直接双击它再选择文件夹。'
     Write-Host ''
     Write-Host '只转换播放器不能直接播放的格式：.wma .ape .aiff .aif .wv'
-    Write-Host '全部转成 FLAC，保存到所选文件夹下的「转码输出」子文件夹，保留原来的目录结构。'
+    Write-Host '全部转成 FLAC，保存到你选择的输出文件夹，保留原来的目录结构。'
     Write-Host '不修改、不删除原文件；已经转好的文件再次运行时会跳过。'
     Write-Host ''
     Write-Host '可选参数（在终端里调用本 ps1 时用）：'
-    Write-Host '  -Out <目录>      指定输出目录（默认：所选文件夹\转码输出）'
+    Write-Host '  -Out <目录>      指定输出目录（不指定时会弹窗让你选择）'
     Write-Host '  -Yes            不询问确认，直接开始'
     Write-Host '  -Help           显示这份帮助'
 }
@@ -86,7 +86,19 @@ if ($InputPath -and $InputPath.Count -gt 0) {
 
 $sourcePath = $source.FullName.TrimEnd('\')
 if ([string]::IsNullOrWhiteSpace($Out)) {
-    $outDir = Join-Path $sourcePath '转码输出'
+    # 拖入文件夹后弹窗选输出位置；建议选一个新文件夹，别和原来的歌曲混在一起。
+    Add-Type -AssemblyName System.Windows.Forms
+    $outDialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $outDialog.Description = '选择转码后的 FLAC 输出文件夹（建议新建一个文件夹）'
+    $outDialog.ShowNewFolderButton = $true
+    $outDialog.SelectedPath = $sourcePath
+    Write-Host ''
+    Write-Host '接下来请选择输出文件夹。建议新建一个文件夹，这样不会和之前的歌曲搞混。'
+    if ($outDialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK -or -not $outDialog.SelectedPath) {
+        Write-Host '已取消。'
+        exit 0
+    }
+    $outDir = [IO.Path]::GetFullPath($outDialog.SelectedPath)
 } else {
     if ([IO.Path]::IsPathRooted($Out)) { $outDir = [IO.Path]::GetFullPath($Out) }
     else { $outDir = [IO.Path]::GetFullPath((Join-Path (Get-Location) $Out)) }
