@@ -378,7 +378,9 @@ function pumpLoudness () {
 const TRANSCODE_TIMEOUT_MS = 20 * 60 * 1000
 const transcodeProcs = new Set()
 const transcodeJobs = new Map()
-let transcodeTail = Promise.resolve()
+const transcodeQueue = []
+let transcodeRunning = null
+let transcodeActiveKey = null
 
 function transcodeDirPath () {
   return path.join(app.getPath('userData'), 'transcode-cache')
@@ -399,7 +401,10 @@ function cachedTranscodeUrl (file, mtime, size) {
   return null
 }
 
-async function doTranscode (file) {
+async function doTranscode (file, signal) {
+  const cancelledResult = () => ({ ok: false, cancelled: true, error: '转码已取消' })
+  const isCancelled = () => !!(signal && signal.aborted)
+  if (isCancelled()) return cancelledResult()
   if (!ffmpegReady()) return { ok: false, error: '找不到 ffmpeg' }
   let stat
   try {
@@ -407,18 +412,21 @@ async function doTranscode (file) {
   } catch {
     return { ok: false, error: '源文件读不到' }
   }
+  if (isCancelled()) return cancelledResult()
   if (!stat.isFile()) return { ok: false, error: '源文件不是普通文件' }
   const outFile = transcodeFilePath(file, Math.round(stat.mtimeMs), stat.size)
   try {
     const old = await fs.stat(outFile)
     if (old.isFile() && old.size > 0) return { ok: true, url: pathToFileURL(outFile).href, cached: true }
   } catch {}
+  if (isCancelled()) return cancelledResult()
 
   try {
     await fs.mkdir(transcodeDirPath(), { recursive: true })
   } catch (err) {
     return { ok: false, error: `建不了转码缓存目录：${err.message}` }
   }
+  if (isCancelled()) return cancelledResult()
   const tmpFile = path.join(transcodeDirPath(), `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.flac`)
   const args = [
     '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
@@ -436,11 +444,21 @@ async function doTranscode (file) {
       if (settled) return
       settled = true
       if (timer) clearTimeout(timer)
+      if (signal) signal.removeEventListener('abort', onAbort)
       if (proc) transcodeProcs.delete(proc)
       resolve(value)
     }
     const cleanupTmp = () => {
       try { fsSync.unlinkSync(tmpFile) } catch {}
+    }
+    const onAbort = () => {
+      try { if (proc) proc.kill() } catch {}
+      cleanupTmp()
+      finish(cancelledResult())
+    }
+    if (signal) {
+      if (signal.aborted) return finish(cancelledResult())
+      signal.addEventListener('abort', onAbort, { once: true })
     }
     try {
       proc = spawn(FFMPEG_PATH, args, { windowsHide: true })
@@ -482,17 +500,71 @@ async function doTranscode (file) {
   return result
 }
 
-/* 同一个文件同时只排一个任务；所有文件串行，一次只跑一个 ffmpeg。 */
+/* 一次只跑一个 ffmpeg；只保留当前曲目真正需要的转码。
+   换歌时，尚未开始的旧任务立即以 cancelled 结束，正在跑的旧任务终止并清理临时文件，
+   让新曲目的转码马上接上。同一个文件的并发请求共用同一个 Promise。 */
+function cancelQueuedTranscode (job) {
+  if (job.cancelled) return
+  job.cancelled = true
+  const at = transcodeQueue.indexOf(job)
+  if (at >= 0) transcodeQueue.splice(at, 1)
+  if (transcodeJobs.get(job.key) === job.promise) transcodeJobs.delete(job.key)
+  job.resolve({ ok: false, cancelled: true, error: '转码已取消' })
+}
+
+function abandonOtherTranscodes (keepKey) {
+  for (const job of [...transcodeQueue]) {
+    if (job.key !== keepKey) cancelQueuedTranscode(job)
+  }
+  if (transcodeRunning && transcodeRunning.key !== keepKey) {
+    transcodeRunning.controller.abort()
+  }
+}
+
+function setTranscodeActive (file) {
+  transcodeActiveKey = typeof file === 'string' && file ? path.resolve(file) : null
+  abandonOtherTranscodes(transcodeActiveKey)
+}
+
+function pumpTranscodes () {
+  if (transcodeRunning) return
+  while (transcodeQueue.length) {
+    const job = transcodeQueue.shift()
+    if (job.cancelled) continue
+    transcodeRunning = job
+    ;(async () => {
+      let result
+      try {
+        result = await doTranscode(job.key, job.controller.signal)
+      } catch (err) {
+        result = { ok: false, error: err && err.message ? err.message : String(err) }
+      }
+      if (transcodeJobs.get(job.key) === job.promise) transcodeJobs.delete(job.key)
+      transcodeRunning = null
+      job.resolve(result)
+      pumpTranscodes()
+    })()
+    break
+  }
+}
+
 function transcodeFile (file) {
   const key = path.resolve(file)
+  // 渲染进程每次换歌都会先发 transcode:set-active；晚到的、已过时的转码请求
+  // （比如上一首迟到的失败回调）不能把当前曲目的任务挤掉。
+  if (transcodeActiveKey === null) transcodeActiveKey = key
+  if (transcodeActiveKey !== key) {
+    return Promise.resolve({ ok: false, cancelled: true, error: '转码已取消' })
+  }
   if (transcodeJobs.has(key)) return transcodeJobs.get(key)
-  const job = transcodeTail
-    .then(() => doTranscode(key))
-    .catch(err => ({ ok: false, error: err && err.message ? err.message : String(err) }))
-  transcodeTail = job.then(() => {}, () => {})
-  transcodeJobs.set(key, job)
-  job.then(() => transcodeJobs.delete(key), () => transcodeJobs.delete(key))
-  return job
+  abandonOtherTranscodes(key)
+  let resolveJob
+  const promise = new Promise(resolve => { resolveJob = resolve })
+  const job = { key, promise, controller: new AbortController(), resolve: resolveJob, cancelled: false }
+  transcodeJobs.set(key, promise)
+  transcodeQueue.push(job)
+  pumpTranscodes()
+  return promise
 }
 
 /* 缓存统计只认 transcode-cache 里由我们写出的 .flac 成品；.tmp 中间文件不算。 */
@@ -646,6 +718,11 @@ ipcMain.handle('transcode:file', async (_event, file) => {
   if (typeof file !== 'string' || !file) return { ok: false, error: '无效的文件路径' }
   if (!AUDIO_EXTS.has(path.extname(file).toLowerCase())) return { ok: false, error: '不是支持的音频扩展名' }
   return transcodeFile(file)
+})
+
+ipcMain.handle('transcode:set-active', (_event, file) => {
+  setTranscodeActive(typeof file === 'string' ? file : '')
+  return true
 })
 
 ipcMain.handle('transcode:cache-info', () => transcodeCacheInfo())

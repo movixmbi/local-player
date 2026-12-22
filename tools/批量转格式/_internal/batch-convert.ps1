@@ -105,6 +105,9 @@ if ([string]::IsNullOrWhiteSpace($Out)) {
 }
 $outDir = $outDir.TrimEnd('\')
 $outPrefix = $outDir + '\'
+# 只有输出目录是源目录的下级目录时才需要排除它（否则会把输出里已有的文件再当输入）。
+# 输出目录等于源目录是允许的：默认对话框就是源目录，不能反而把全部源文件都过滤掉。
+$outInsideSource = $outDir.StartsWith($sourcePath + '\', [StringComparison]::OrdinalIgnoreCase)
 
 $unsupportedExt = @('.wma', '.ape', '.aiff', '.aif', '.wv')
 $wantedExt = $unsupportedExt
@@ -126,7 +129,7 @@ try {
 }
 $files = @()
 foreach ($f in $allFiles) {
-    if ($f.FullName.StartsWith($outPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($outInsideSource -and $f.FullName.StartsWith($outPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
     if ($wantedExt -contains $f.Extension.ToLowerInvariant()) { $files += $f }
 }
 $files = @($files | Sort-Object FullName)
@@ -150,6 +153,30 @@ try {
     exit 1
 }
 
+# 先给这一批输入分配目标路径。不同扩展名的同名文件（如 歌.ape 和 歌.wv）
+# 都会映射到 歌.flac；后来者的目标改成带原扩展名的 歌.wv.flac，避免被当成
+# 「已有缓存」悄悄跳过。已经存在的目标文件仍然按原规则跳过，不覆盖。
+$destinations = @{}
+$claimedDest = @{}
+foreach ($file in $files) {
+    $relative = $file.FullName.Substring($sourcePath.Length).TrimStart('\')
+    $dest = Join-Path $outDir ([IO.Path]::ChangeExtension($relative, '.flac'))
+    $conflict = $claimedDest.ContainsKey($dest)
+    if ($conflict) {
+        $dest = Join-Path $outDir ($relative + '.flac')
+        $n = 2
+        while ($claimedDest.ContainsKey($dest)) {
+            $dest = Join-Path $outDir ($relative + ".$n.flac")
+            $n++
+        }
+    }
+    $claimedDest[$dest] = $true
+    $destinations[$file.FullName] = $dest
+    if ($conflict) {
+        Write-Host ("同名目标冲突，改用：{0}" -f $dest.Substring($outDir.Length + 1)) -ForegroundColor DarkYellow
+    }
+}
+
 $ok = 0
 $skipped = 0
 $failed = 0
@@ -158,7 +185,7 @@ $started = Get-Date
 foreach ($file in $files) {
     $index++
     $relative = $file.FullName.Substring($sourcePath.Length).TrimStart('\')
-    $dest = Join-Path $outDir ([IO.Path]::ChangeExtension($relative, '.flac'))
+    $dest = $destinations[$file.FullName]
     $destDir = Split-Path -Parent $dest
     $prefix = "[{0}/{1}]" -f $index, $files.Count
     $tmp = $null

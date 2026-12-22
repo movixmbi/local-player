@@ -3466,12 +3466,28 @@
       showTranscodeLoading(path)
       Promise.resolve(window.player.transcodeFile(path)).then(result => {
         transcodeWaiting.delete(path)
+        if (result && result.cancelled) {
+          // 换歌后旧任务被主进程取消：不算失败，退回这一次自动尝试的计数。
+          // 如果用户又点回了这首，刚才的失败回调可能因为 waiting 还在而没重排任务，这里补上。
+          transcodeAttempts.delete(path)
+          // 只在当前源确实处于错误态时才补发；如果期间已经正常播起来了，不能重设音源。
+          if (currentPath === path && audio.error && !transcodeWaiting.has(path)) {
+            handlePlaybackFailure(path, wantsPlayback)
+          }
+          return
+        }
         if (result && result.ok) {
           const item = libraryItems.find(it => it.path === path)
           if (item) item.playUrl = result.url
           if (item && currentPath === path) {
             // 正在等这首：转好直接接着播；原本处于暂停/不出声状态的，只换源不出声
-            play(item, playingPlaylistId, { auto: true, manual: true, autoplay: wantsPlayback })
+            play(item, playingPlaylistId, {
+              auto: true,
+              manual: true,
+              autoplay: wantsPlayback,
+              transcodeRetry: true,
+              preserveStopAfter: true
+            })
             showTranscodeDone(path)
           }
           refreshTranscodeCacheInfo()
@@ -3489,11 +3505,15 @@
          auto: 由 next/prev 内部推进 —— 不重置插队队列，也不重洗随机序列
          manual: 从队列里点歌时传 —— 不把主列表翻走；上一首/下一首按钮已经跟随
          autoplay: 是否立刻出声。暂停状态下点「跳过」时传 false，只切歌不吵人 */
-    function play (item, fromPlaylistId, { auto = false, manual = false, autoplay = true } = {}) {
+    function play (item, fromPlaylistId, { auto = false, manual = false, autoplay = true, transcodeRetry = false, preserveStopAfter = false } = {}) {
       if (!item) return
       if (unplayablePaths.has(item.path)) return
-      // 任何一次真正开播都会取消之前挂着的「播完即止」标记（包括上一首/下一首/点播别的歌）
-      clearStopAfter()
+      // 非「转码成功后的内部重试」都是新的播放尝试：上一次失败链的转码次数归零。
+      // 内部重试沿用同一条链，不能再给它一次自动转码机会，否则转完仍播不了会无限循环。
+      if (!transcodeRetry) transcodeAttempts.delete(item.path)
+      // 通常每次开播都会清掉挂着的临时「播完即止」；只有转码后的内部重试例外 ——
+      // 等待转码期间用户刚设的临时标记属于这次播放，要带到重试之后。
+      if (!preserveStopAfter) clearStopAfter()
       // 用户自己挑歌（双击、播放键、菜单点播）会重置插队上下文；内部推进时保留
       if (!auto) { nextQueue = []; queueAnchor = null }
       if (fromPlaylistId) playingPlaylistId = fromPlaylistId
@@ -3512,6 +3532,8 @@
       // 换歌时把上一首的转码状态图标收起；同一首转码成功后的自动重播则保留 loading 到 done 的接力
       if (prev !== item.path) hideTranscodeMark()
       currentPath = item.path
+      // 换了目标曲目：让主进程取消上一首排队中/正在跑的转码，新曲目的转码可以立刻开始。
+      if (window.player.setTranscodeActive) window.player.setTranscodeActive(item.path).catch(() => {})
       // 播放行由 .playing 负责；清掉单击留下的 .selected / 5 秒淡隐。
       // 双击时第一下 click 会先挂上淡隐，4 秒后 .fading 会把 .playing 的背景顶掉（闪一下）。
       clearSelectedVisual()
@@ -6354,7 +6376,6 @@
       document.body.classList.remove('audio-paused')
       // 能播出来了：之前记的「坏歌」标记作废（文件可能修好了、重新编码了）
       if (currentPath && unplayablePaths.has(currentPath)) unmarkUnplayable(currentPath)
-      if (currentPath) transcodeAttempts.delete(currentPath)
     }
     audio.onpause = () => {
       playBtn.classList.remove('playing'); hpWrap.classList.remove('playing'); waveLive.classList.remove('playing')
